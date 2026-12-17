@@ -25,6 +25,7 @@
   const MAI_KEY = 'schedule.mai'; // 고른 AI
   const AI_KEY = 'schedule.ai'; // Claude API 키 (PC 화면과 같이 씀)
   const AI_PENDING = 'schedule.aiPending';
+  const MRANGE_KEY = 'schedule.mrange'; // 오늘 화면 기간 (이 폰에서 마지막에 본 것)
   const MODES = [['time', '시간 정하기'], ['allday', '하루 종일'], ['multi', '며칠 동안']];
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -253,6 +254,287 @@
     ui.scrolledFor = null;
   }
 
+  /* ───────── 기간 (오늘 화면에 한 번에 펼칠 날들. PC와 같은 목록, 폰은 5일까지) ───────── */
+  const PHONE_MAX = 5;
+  const BUILTIN_RANGES = [{ id: 'd1', name: '하루', days: 1 }, { id: 'd3', name: '3일', days: 3 }, { id: 'd7', name: '주', days: 7 }];
+  const allRanges = () => [...BUILTIN_RANGES, ...(state.settings.ranges || [])];
+  const rangeById = (id) => allRanges().find((r) => r.id === id) || null;
+  const phoneRanges = () => allRanges().filter((r) => r.days <= PHONE_MAX);
+  const rangeDesc = (r) => `${r.noWeekend ? '평일만 ' : ''}${r.days}일${r.days > PHONE_MAX ? ' · 폰에서는 안 보여요 (PC용)' : ''}`;
+  function rangeButtons() {
+    const vis = state.settings.rangeButtons;
+    const list = phoneRanges().filter((r) => !Array.isArray(vis) || vis.includes(r.id));
+    return list.length ? list : [BUILTIN_RANGES[0]];
+  }
+  // 처음 켤 때: 설정의 "처음 기간" → 없으면 이 폰에서 마지막에 보던 기간
+  function startRangeId() {
+    const st = rangeById(state.settings.startRange);
+    if (st && st.days <= PHONE_MAX) return st.id;
+    const last = rangeById(localStorage.getItem(MRANGE_KEY));
+    return last && last.days <= PHONE_MAX ? last.id : 'd1';
+  }
+  ui.range = startRangeId();
+  function curRange() { const r = rangeById(ui.range); return r && r.days <= PHONE_MAX ? r : BUILTIN_RANGES[0]; }
+  function setRange(id) { ui.range = id; localStorage.setItem(MRANGE_KEY, id); ui.scrolledFor = null; render(); }
+  function rangeDates() {
+    const r = curRange();
+    const n = r.days || 1;
+    const sel = parseYmd(ui.date);
+    if (r.noWeekend) {
+      let d = n >= 5 ? addDays(sel, -((sel.getDay() + 6) % 7)) : sel;
+      const out = [];
+      while (out.length < n) { if (d.getDay() % 6) out.push(ymd(d)); d = addDays(d, 1); }
+      return out;
+    }
+    return Array.from({ length: n }, (_, i) => ymd(addDays(sel, i)));
+  }
+  // "오늘" 탭을 한 번 더 누르면 처음 화면: 창 닫고 오늘 · 처음 기간 · 지금 시각, 최신 일정 받아오기
+  function goHome() {
+    closeSheet();
+    setDate(todayStr());
+    ui.range = startRangeId();
+    ui.scrolledFor = null;
+    render();
+    syncNow();
+    toast('처음 화면으로 돌아왔어요');
+  }
+
+  // 설정 한 줄: 왼쪽 이름·설명, 오른쪽 스위치나 둥근 값
+  const sRow = (key, label, desc, control) => `<div class="s-row" data-row="${key}"><div class="s-txt"><b>${label}</b>${desc ? `<small>${desc}</small>` : ''}</div><div class="s-ctl">${control}</div></div>`;
+  const sSel = (name, opts, val) => `<span class="s-select"><select name="${name}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(val) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></span>`;
+  const sTog = (name, on) => `<label class="s-toggle"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}><span></span></label>`;
+
+  function openRangesSheet() {
+    let days = 3, noWeekend = false, name = '';
+    const autoName = () => (noWeekend ? `평일 ${days}일` : `${days}일`);
+    const draw = (m) => {
+      const vis = rangeButtons().map((r) => r.id);
+      const start = state.settings.startRange || '';
+      m.innerHTML = `<div class="grip"></div>
+        <h3 class="sh-title">기간 고르기·만들기</h3>
+        <p class="muted">오늘 화면에 한 번에 펼쳐 볼 날들이에요. <b>버튼</b>을 켠 것만 위쪽 버튼으로 보여요. PC와 같은 목록을 써요.</p>
+        <div class="s-list">${allRanges().map((r) => sRow(r.id, esc(r.name), `${rangeDesc(r)}${start === r.id ? ' · <b class="s-ok">처음 켤 때</b>' : ''}`,
+          r.days > PHONE_MAX ? '' : `${start === r.id ? '' : `<button class="btn sm" data-start="${r.id}">처음</button>`}${r.id.startsWith('d') ? '' : `<button class="btn sm danger" data-del="${r.id}">삭제</button>`}<span class="s-tlabel">버튼</span>${sTog(`vis-${r.id}`, vis.includes(r.id))}`)).join('')}</div>
+        <div class="rng-new">
+          <b>＋ 새 기간 만들기</b>
+          <div class="s-row"><div class="s-txt"><b>펼칠 날 수</b><small>폰은 5일까지 (PC에서는 14일까지)</small></div><div class="s-ctl">${[2, 3, 4, 5].map((n) => `<button class="pill ${n === days ? 'on' : ''}" data-days="${n}">${n}</button>`).join('')}</div></div>
+          ${sRow('nw', '주말 빼기', '토·일을 빼고 평일만', sTog('noWeekend', noWeekend))}
+          ${sRow('nm', '이름', '', `<input type="text" class="rng-name" value="${esc(name || autoName())}" maxlength="10">`)}
+          <button class="btn primary wide" data-act="make">만들어서 바로 보기</button>
+        </div>
+        <button class="btn wide" data-close>닫기</button>`;
+      const setS = (fn) => { mutate(null, fn); draw(m); };
+      for (const r of phoneRanges()) {
+        const t = $(`[name="vis-${r.id}"]`, m);
+        if (t) t.onchange = () => setS((s) => {
+          const cur = Array.isArray(s.settings.rangeButtons) ? s.settings.rangeButtons.slice() : allRanges().map((x) => x.id);
+          const next = t.checked ? allRanges().map((x) => x.id).filter((id) => cur.includes(id) || id === r.id) : cur.filter((id) => id !== r.id);
+          s.settings.rangeButtons = next.length ? next : ['d1'];
+        });
+      }
+      for (const b of $$('[data-start]', m)) b.onclick = () => setS((s) => { s.settings.startRange = b.dataset.start; });
+      for (const b of $$('[data-del]', m)) b.onclick = () => {
+        const id = b.dataset.del;
+        if (ui.range === id) ui.range = 'd1';
+        setS((s) => {
+          s.settings.ranges = (s.settings.ranges || []).filter((r) => r.id !== id);
+          if (Array.isArray(s.settings.rangeButtons)) s.settings.rangeButtons = s.settings.rangeButtons.filter((x) => x !== id);
+          if (s.settings.startRange === id) s.settings.startRange = null;
+        });
+      };
+      for (const b of $$('[data-days]', m)) b.onclick = () => { days = +b.dataset.days; name = ''; draw(m); };
+      $('[name="noWeekend"]', m).onchange = (e) => { noWeekend = e.target.checked; name = ''; draw(m); };
+      $('.rng-name', m).oninput = (e) => { name = e.target.value; };
+      $('[data-act="make"]', m).onclick = () => {
+        const id = 'r' + uid();
+        const nm = (name || autoName()).trim().slice(0, 10) || autoName();
+        mutate(`"${nm}" 기간을 만들었어요`, (s) => {
+          s.settings.ranges = [...(s.settings.ranges || []), { id, name: nm, days, noWeekend: !!noWeekend }];
+          if (Array.isArray(s.settings.rangeButtons)) s.settings.rangeButtons.push(id);
+        });
+        closeSheet();
+        ui.tab = 'day'; localStorage.setItem(TAB_KEY, 'day');
+        setRange(id);
+      };
+    };
+    openSheet('', (m) => draw(m));
+  }
+
+  /* ───────── 하루 루틴 (PC와 같은 목록) ───────── */
+  function routineBar(items) {
+    const pos = (hm) => clamp((toMin(hm) - 360) / (18 * 60) * 100, 0, 100);
+    return `<div class="rt-bar">${items.map((i) => {
+      const l = pos(i.start), r = pos(i.end || i.start);
+      return `<i style="left:${l}%;width:${Math.max(r - l, 3)}%;--c:${i.color || COLORS[0]}">${esc(i.title)}</i>`;
+    }).join('')}</div><div class="rt-hours"><span>6시</span><span>12시</span><span>18시</span><span>24시</span></div>`;
+  }
+  function openRoutinesSheet(date = ui.date) {
+    let mode = null;
+    const timedOn = (d) => eventsOn(d).filter((e) => e.start && !isMulti(e));
+    const overlapsOf = (t) => t.items.map((it) => timedOn(date).filter((e) => toMin(e.start) < toMin(it.end || it.start) && toMin(it.start) < toMin(e.end || e.start)));
+    const draw = (m) => {
+      const tpls = state.templates || [];
+      m.innerHTML = `<div class="grip"></div>${kindSeg('routine')}
+        <p class="muted">자주 반복하는 하루를 저장해 두고 한 번에 넣어요. 넣을 날: <b>${esc(formatDateKo(date))}</b></p>
+        ${tpls.map((t) => {
+          let extra = '';
+          if (mode && mode.id === t.id && mode.kind === 'apply') {
+            const ov = overlapsOf(t);
+            const n = ov.filter((x) => x.length).length;
+            extra = `<div class="rt-pop"><ul>${t.items.map((it, i) => `<li class="${ov[i].length ? 'ov' : ''}">${esc(it.start)}–${esc(it.end)} ${esc(it.title)}${ov[i].length ? ` <span class="warn">⚠ "${esc(ov[i][0].title)}"와 겹쳐요</span>` : ''}</li>`).join('')}</ul>
+              ${n ? `<label class="row"><input type="checkbox" name="skip" checked> 겹치는 ${n}개는 빼고 넣기</label>` : ''}
+              <div class="btns"><button class="btn" data-act="cancel">취소</button><button class="btn primary" data-act="do-apply">넣기</button></div></div>`;
+          } else if (mode && mode.id === t.id && mode.kind === 'edit') {
+            extra = `<div class="rt-pop"><label>루틴 이름 <input type="text" name="rname" value="${esc(t.name)}"></label>
+              ${t.items.map((it, i) => `<div class="rt-item" data-i="${i}"><input type="time" name="s" value="${esc(it.start)}"><input type="time" name="e" value="${esc(it.end)}"><input type="text" name="t" value="${esc(it.title)}"><button class="ox" data-act="rm" aria-label="빼기">×</button></div>`).join('')}
+              <button class="btn ghost" data-act="add-item">＋ 일정 하나 더</button>
+              <div class="btns"><button class="btn" data-act="cancel">취소</button><button class="btn primary" data-act="save-edit">저장</button></div></div>`;
+          }
+          return `<div class="rt-card" data-id="${t.id}"><div class="rt-head"><b>${esc(t.name)}</b><small>${t.items.length}개</small></div>
+            ${routineBar(t.items)}
+            ${extra || `<div class="btns"><button class="btn primary" data-act="apply">넣기…</button><button class="btn" data-act="edit">고치기</button><button class="btn danger" data-act="del">삭제</button></div>`}</div>`;
+        }).join('') || '<p class="muted">아직 루틴이 없어요.</p>'}
+        <div class="btns"><button class="btn" data-act="save-day">＋ ${esc(shortDate(date))} 시간표를 루틴으로</button><button class="btn" data-act="blank">＋ 빈 루틴</button></div>`;
+      bindKind(m, () => date, () => '');
+      for (const card of $$('.rt-card', m)) {
+        const id = card.dataset.id;
+        const t = state.templates.find((x) => x.id === id);
+        const a = (k, fn) => { const el = $(`[data-act="${k}"]`, card); if (el) el.onclick = fn; };
+        a('apply', () => { mode = { kind: 'apply', id }; draw(m); });
+        a('edit', () => { mode = { kind: 'edit', id }; draw(m); });
+        a('del', () => { mutate(`"${t.name}" 루틴을 지웠어요`, (s) => { s.templates = s.templates.filter((x) => x.id !== id); }); draw(m); });
+        a('cancel', () => { mode = null; draw(m); });
+        a('do-apply', () => {
+          const sk = $('[name="skip"]', card);
+          const ov = overlapsOf(t);
+          const skip = sk && sk.checked ? ov.map((x, i) => (x.length ? i : -1)).filter((i) => i >= 0) : [];
+          const items = t.items.filter((_, i) => !skip.includes(i));
+          if (!items.length) { toast('넣을 일정이 없어요 (모두 겹쳐요)'); return; }
+          mutate(`"${t.name}"을 ${shortDate(date)}에 넣었어요 (${items.length}개)`, (s) => {
+            for (const it of items) s.events.push(Object.assign(JSON.parse(JSON.stringify(it)), { id: uid(), date, repeat: null, exdates: [] }));
+          });
+          closeSheet();
+          setDate(date); ui.tab = 'day'; localStorage.setItem(TAB_KEY, 'day'); render();
+        });
+        const readItems = () => $$('.rt-item', card).map((row) => {
+          const i = +row.dataset.i;
+          const base = t.items[i] || { color: COLORS[(i + 1) % COLORS.length], location: '', memo: '', props: {} };
+          const s0 = $('[name="s"]', row).value || '09:00';
+          let e0 = $('[name="e"]', row).value || '';
+          if (!e0 || toMin(e0) <= toMin(s0)) e0 = toHM(Math.min(toMin(s0) + 60, 24 * 60 - 1));
+          return Object.assign({}, base, { start: s0, end: e0, title: $('[name="t"]', row).value.trim() || '일정' });
+        });
+        a('add-item', () => {
+          const items = readItems();
+          const last = items[items.length - 1];
+          const st0 = last ? Math.min(toMin(last.end), 23 * 60) : 9 * 60;
+          mutate(null, (s) => { s.templates.find((y) => y.id === id).items = items.concat([{ title: '새 일정', start: toHM(st0), end: toHM(Math.min(st0 + 60, 24 * 60 - 1)), color: COLORS[items.length % COLORS.length], location: '', memo: '', props: {} }]); });
+          draw(m);
+        });
+        for (const rm of $$('[data-act="rm"]', card)) rm.onclick = () => {
+          const i = +rm.closest('.rt-item').dataset.i;
+          const items = readItems().filter((_, j) => j !== i);
+          mutate(null, (s) => { s.templates.find((y) => y.id === id).items = items; });
+          draw(m);
+        };
+        a('save-edit', () => {
+          const items = readItems().sort((x, y) => toMin(x.start) - toMin(y.start));
+          const nm = $('[name="rname"]', card).value.trim() || t.name;
+          mutate(`"${nm}" 루틴을 고쳤어요`, (s) => { const x = s.templates.find((y) => y.id === id); x.items = items; x.name = nm; });
+          mode = null; draw(m);
+        });
+      }
+      $('[data-act="save-day"]', m).onclick = () => {
+        const items = timedOn(date).map((e) => ({ title: e.title, start: e.start, end: e.end, location: e.location || '', color: e.color, memo: e.memo || '', props: JSON.parse(JSON.stringify(e.props || {})) }));
+        if (!items.length) { toast('이 날에는 시간이 정해진 일정이 없어요'); return; }
+        const id = uid();
+        mutate(`루틴으로 저장했어요 (${items.length}개)`, (s) => { s.templates = [...(s.templates || []), { id, name: `${shortDate(date)} 루틴`, items }]; });
+        mode = { kind: 'edit', id }; draw(m);
+      };
+      $('[data-act="blank"]', m).onclick = () => {
+        const id = uid();
+        mutate('새 루틴을 만들었어요', (s) => { s.templates = [...(s.templates || []), { id, name: '새 루틴', items: [{ title: '아침 운동', start: '07:00', end: '08:00', color: COLORS[1], location: '', memo: '', props: {} }] }]; });
+        mode = { kind: 'edit', id }; draw(m);
+      };
+    };
+    openSheet('', (m) => draw(m));
+  }
+
+  /* ───────── 사용법 (쓰기 · 누르기·끌기 · AI) ───────── */
+  function openHelpSheet(tab = 'write') {
+    const EX = [['내일 오후 3시 민수랑 점심 @강남역', '일정 + 장소'], ['다음 주 화요일 저녁 7시 반 헬스', '요일·시간'], ['금요일 10시부터 2시간 워크숍', '길이'],
+      ['12월 25일 크리스마스', '하루 종일'], ['할일: 내일 보고서 제출', '할 일'], ['매주 월수금 아침 7시 수영', '반복'], ['12월 24일~26일 제주 여행', '여러 날']];
+    const TOUCH = [['👆', '빈 시간 누르기', '그 시간에 새 일정'], ['✋', '일정 꾹 눌러 끌기', '다른 시간 · 위 주간 칸의 다른 날로'], ['⬆️', '끌어서 위 칸에 놓기', '시간만 빼기'],
+      ['✕', '끌어서 아래 ✕에 놓기', '지우기 (더보기에서 되살리기)'], ['✨', '끌어서 ✨ 칸에 놓기', 'AI에게 이 일정 물어보기'], ['↔️', '주간 칸을 옆으로 밀기', '지난주 · 다음 주'],
+      ['🏠', '아래 "오늘" 탭 한 번 더', '처음 화면으로 (오늘 · 지금 시각)']];
+    const AI = [['＋ → ✨ AI에게', '부탁을 쓰면 고른 AI가 열려요 (무료)'], ['답 복사 → 붙여넣기', '"일정:" 줄을 찾아 골라 넣어요'], ['일정을 ✨에 놓기', '길·주차·준비물 같은 질문 버튼']];
+    openSheet(`<h3 class="sh-title">사용법</h3>
+      <div class="seg hp-seg"><button data-tab="write">✍️ 쓰기</button><button data-tab="touch">👆 누르기·끌기</button><button data-tab="ai">✨ AI</button></div>
+      <section data-pane="write"><p class="muted">위 칸에 말하듯 쓰면 일정이 돼요. <b>써 보기</b>를 누르면 칸에 넣어 드려요.</p>
+        ${EX.map(([t, k]) => `<div class="hp-row"><span><small>${k}</small><b>${esc(t)}</b></span><button class="btn sm" data-try="${esc(t)}">써 보기</button></div>`).join('')}</section>
+      <section data-pane="touch">${TOUCH.map(([i, a, b]) => `<div class="hp-row"><i class="hp-ic">${i}</i><span><b>${a}</b><small>${b}</small></span></div>`).join('')}</section>
+      <section data-pane="ai">${AI.map(([a, b]) => `<div class="hp-row"><span><b>${a}</b><small>${b}</small></span></div>`).join('')}</section>
+      <button class="btn wide" data-close>닫기</button>`, (m) => {
+      const show = (k) => {
+        $$('.hp-seg button', m).forEach((b) => b.classList.toggle('on', b.dataset.tab === k));
+        $$('[data-pane]', m).forEach((p) => { p.hidden = p.dataset.pane !== k; });
+      };
+      for (const b of $$('.hp-seg button', m)) b.onclick = () => show(b.dataset.tab);
+      for (const b of $$('[data-try]', m)) b.onclick = () => {
+        closeSheet();
+        if (ui.tab === 'more') { ui.tab = 'day'; localStorage.setItem(TAB_KEY, 'day'); render(); }
+        const q = $('#m-quick-in');
+        q.value = b.dataset.try;
+        q.focus();
+        q.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      show(tab);
+    });
+  }
+
+  /* ───────── 내 일정 파일로 저장 · 불러오기 ───────── */
+  const BACKUP_KEY = 'schedule.lastBackup';
+  function exportBackupFile() {
+    const data = S.payload(state);
+    const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
+    const a = document.createElement('a');
+    const n = new Date();
+    a.href = URL.createObjectURL(blob);
+    a.download = `일정-백업-${n.getFullYear()}${pad(n.getMonth() + 1)}${pad(n.getDate())}.json`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    localStorage.setItem(BACKUP_KEY, String(Date.now()));
+    toast('일정 파일을 저장했어요 (다운로드)');
+  }
+  function importBackupFile() {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = '.json,application/json';
+    inp.onchange = async () => {
+      const file = inp.files[0];
+      if (!file) return;
+      let data;
+      try {
+        data = JSON.parse(await file.text());
+        if (!Array.isArray(data.events) || !Array.isArray(data.tasks)) throw new Error('일정 파일이 아니에요');
+      } catch (e) { toast(`불러올 수 없어요: ${e.message}`); return; }
+      openSheet(`<h3 class="sh-title">저장한 파일 불러오기</h3>
+        <p class="muted">${esc(file.name)} · 일정 ${data.events.length}개, 할 일 ${data.tasks.length}개</p>
+        <button class="btn primary wide" data-mode="merge">합치기 (지금 일정은 두고 더하기)</button>
+        <button class="btn wide" data-mode="replace">바꾸기 (지금 일정을 파일 내용으로)</button>
+        <button class="btn ghost wide" data-close>취소</button>`, (m) => {
+        for (const b of $$('[data-mode]', m)) b.onclick = () => {
+          closeSheet();
+          const replace = b.dataset.mode === 'replace';
+          mutate(replace ? '파일 내용으로 바꿨어요' : '파일을 합쳤어요', (s) => {
+            const next = withDefaults(replace ? JSON.parse(JSON.stringify(data)) : S.merge(JSON.parse(JSON.stringify(s)), data));
+            for (const k of ['events', 'tasks', 'props', 'templates', 'settings']) if (next[k] !== undefined) s[k] = next[k];
+          });
+        };
+      });
+    };
+    inp.click();
+  }
+
   function render() {
     applyTheme();
     document.body.dataset.tab = ui.tab;
@@ -299,7 +581,7 @@
     return items;
   }
 
-  function weekStrip(center) {
+  function weekStrip(center, inr = []) {
     const ws = state.settings.weekStart;
     const d0 = parseYmd(center);
     const start = addDays(d0, -((d0.getDay() - ws + 7) % 7));
@@ -309,24 +591,31 @@
       const ds = ymd(d);
       const has = eventsOn(ds).length;
       const hol = holidayOf(ds);
-      const cls = ['ws-day', ds === center ? 'on' : '', ds === today ? 'today' : '', d.getDay() === 0 || hol ? 'sun' : d.getDay() === 6 ? 'sat' : ''].join(' ');
+      const cls = ['ws-day', ds === center ? 'on' : '', inr.length > 1 && inr.includes(ds) ? 'inr' : '', ds === today ? 'today' : '', d.getDay() === 0 || hol ? 'sun' : d.getDay() === 6 ? 'sat' : ''].join(' ');
       return `<button class="${cls}" data-date="${ds}"><small>${WD_NAMES[d.getDay()]}</small><b>${d.getDate()}</b><i class="${has ? 'has' : ''}"></i></button>`;
     }).join('');
   }
 
   function renderDay() {
     const ds = ui.date;
-    const evs = eventsOn(ds);
-    const allday = evs.filter((e) => !e.start || isMulti(e));
-    const timed = evs.filter((e) => e.start && !isMulti(e));
-    const hol = holidayOf(ds);
-    const lunar = lunarOf(ds);
-    const tcount = state.tasks.filter((t) => t.date === ds && !t.done).length;
-    const hint = !localStorage.getItem(HINT_KEY) && evs.length;
+    const cur = curRange();
+    const dates = rangeDates();
+    const multi = dates.length > 1;
+    const today = todayStr();
+    const per = dates.map((d) => ({ d, evs: eventsOn(d) }));
+    const evsAll = per.flatMap((p) => p.evs);
+    const seen = new Set();
+    const allday = [];
+    for (const p of per) for (const e of p.evs) if ((!e.start || isMulti(e)) && !seen.has(e.id)) { seen.add(e.id); allday.push({ e, d: p.d }); }
+    const firstTimed = evsAll.filter((e) => e.start && !isMulti(e)).sort((a, b) => toMin(a.start) - toMin(b.start));
+    const hol = multi ? '' : holidayOf(ds);
+    const lunar = multi ? '' : lunarOf(ds);
+    const tcount = state.tasks.filter((t) => dates.includes(t.date) && !t.done).length;
+    const hint = !localStorage.getItem(HINT_KEY) && evsAll.length;
 
-    const width = Math.max(200, main.clientWidth - 64);
-    const MIN_EV = 96;
-    const blocks = layoutColumns(timed).map(({ e, s, en, col, cols }) => {
+    const width = Math.max(multi ? 50 : 200, (main.clientWidth - 64) / dates.length);
+    const MIN_EV = multi ? 44 : 96;
+    const colBlocks = (p) => layoutColumns(p.evs.filter((e) => e.start && !isMulti(e))).map(({ e, s, en, col, cols }) => {
       let w = 100 / cols, left = col * w, stack = false;
       if (cols > 1 && width / cols < MIN_EV) {
         stack = true;
@@ -334,34 +623,46 @@
         left = col * (100 - w) / (cols - 1);
       }
       const h = Math.max((en - s) / 60 * HOUR, 26);
-      return `<button class="d-ev ${stack ? 'stack' : ''} ${h < 44 ? 'short' : ''}" data-id="${e.id}" style="--c:${e.color || COLORS[0]};top:${s / 60 * HOUR}px;height:${h - 2}px;left:calc(${left}% + 2px);width:calc(${w}% - 4px)${stack ? `;z-index:${2 + col}` : ''}">
+      return `<button class="d-ev ${stack ? 'stack' : ''} ${h < 44 ? 'short' : ''} ${multi ? 'narrow' : ''}" data-id="${e.id}" data-date="${p.d}" style="--c:${e.color || COLORS[0]};top:${s / 60 * HOUR}px;height:${h - 2}px;left:calc(${left}% + 2px);width:calc(${w}% - 4px)${stack ? `;z-index:${2 + col}` : ''}">
         <b>${e.repeat ? '<span class="rp">↻</span>' : ''}${esc(e.title)}</b>
-        <small>${esc(e.start)}–${esc(e.end || '')}${e.location ? ` · ${esc(e.location)}` : ''}</small>
+        <small>${esc(e.start)}${multi ? '' : `–${esc(e.end || '')}${e.location ? ` · ${esc(e.location)}` : ''}`}</small>
       </button>`;
     }).join('');
     let hours = '';
     for (let hh = 0; hh < 24; hh++) hours += `<div class="d-hour" style="top:${hh * HOUR}px"><span>${hh === 0 ? '' : `${pad(hh)}:00`}</span></div>`;
     const now = new Date();
-    const nowLine = ds === todayStr() && state.settings.nowLine ? `<div class="d-now" style="top:${(now.getHours() * 60 + now.getMinutes()) / 60 * HOUR}px"></div>` : '';
+    const nowLineFor = (d) => (d === today && state.settings.nowLine ? `<div class="d-now" style="top:${(now.getHours() * 60 + now.getMinutes()) / 60 * HOUR}px"></div>` : '');
+    const colsHtml = multi
+      ? per.map((p) => `<div class="d-col ${p.d === today ? 'today' : ''}" data-date="${p.d}">${colBlocks(p)}${nowLineFor(p.d)}</div>`).join('')
+      : `${colBlocks(per[0])}${nowLineFor(ds)}`;
+    const btns = rangeButtons();
+    const rangeBar = `<div class="d-range">${btns.map((r) => `<button data-range="${r.id}" class="${cur.id === r.id ? 'on' : ''}">${esc(r.name)}</button>`).join('')}<button class="rng-add" data-act="ranges" aria-label="기간 고르기·만들기">＋</button></div>`;
+    const dheads = multi ? `<div class="d-dheads" style="--n:${dates.length}">${dates.map((d) => {
+      const x = parseYmd(d);
+      return `<button class="d-dh ${d === today ? 'today' : ''} ${x.getDay() === 0 || holidayOf(d) ? 'sun' : x.getDay() === 6 ? 'sat' : ''}" data-dh="${d}"><b>${x.getDate()}</b><small>${WD_NAMES[x.getDay()]}</small></button>`;
+    }).join('')}</div>` : '';
 
     main.innerHTML = `
       <div class="d-head">
         <div class="d-week">
           <button class="ws-nav" data-week="-7" aria-label="이전 주">‹</button>
-          <div class="ws-viewport"><div class="ws-track">${weekStrip(ds)}</div></div>
+          <div class="ws-viewport"><div class="ws-track">${weekStrip(ds, dates)}</div></div>
           <button class="ws-nav" data-week="7" aria-label="다음 주">›</button>
         </div>
+        ${rangeBar}
         ${hol || lunar ? `<div class="d-info">${hol ? `<span class="hol">${esc(hol)}</span>` : ''}${lunar ? `<span class="lunar">음력 ${lunar}</span>` : ''}</div>` : ''}
-        ${allday.length || tcount ? `<div class="d-allday">${allday.map((e) => `<button class="ad-chip" data-id="${e.id}" style="--c:${e.color || COLORS[0]}">${isMulti(e) && e.date < ds ? '← ' : ''}${esc(e.title)}${isMulti(e) && e.endDate > ds ? ' →' : ''}</button>`).join('')}${tcount ? `<button class="task-chip" data-goto-tasks>☑ 할 일 ${tcount}</button>` : ''}</div>` : ''}
+        ${allday.length || tcount ? `<div class="d-allday">${allday.map(({ e, d }) => `<button class="ad-chip" data-id="${e.id}" data-date="${d}" style="--c:${e.color || COLORS[0]}">${multi ? `<em>${parseYmd(d).getDate()}일</em> ` : ''}${isMulti(e) && e.date < d ? '← ' : ''}${esc(e.title)}${isMulti(e) && e.endDate > d ? ' →' : ''}</button>`).join('')}${tcount ? `<button class="task-chip" data-goto-tasks>☑ 할 일 ${tcount}</button>` : ''}</div>` : ''}
         ${hint ? '<div class="coach">👆 일정을 <b>꾹 눌러 끌면</b> 시간을 옮겨요. 위 칸에 놓으면 시간만 빠지고, ✕에 놓으면 삭제돼요 <button data-coach-ok>알겠어요</button></div>' : ''}
-        ${!evs.length ? `<p class="d-empty">위 칸에 <b>"내일 3시 치과"</b>처럼 쓰면 바로 들어가요. 아래 빈 시간을 눌러도 돼요${!state.events.length && !state.tasks.length ? '<br><button class="link" data-goto-more>PC 일정 가져오기 ›</button>' : ''}</p>` : ''}
+        ${!evsAll.length ? `<p class="d-empty">위 칸에 <b>"내일 3시 치과"</b>처럼 쓰면 바로 들어가요. 아래 빈 시간을 눌러도 돼요${!state.events.length && !state.tasks.length ? '<br><button class="link" data-goto-more>PC 일정 가져오기 ›</button>' : ''}</p>` : ''}
+        ${dheads}
       </div>
-      <div class="d-grid" style="height:${24 * HOUR}px">${hours}<div class="d-cols">${blocks}${nowLine}</div></div>`;
+      <div class="d-grid" style="height:${24 * HOUR}px">${hours}<div class="d-cols ${multi ? 'multi' : ''}" style="--n:${dates.length}">${colsHtml}</div></div>`;
 
-    if (ui.scrolledFor !== ds) {
-      ui.scrolledFor = ds;
-      const first = timed.length ? toMin(timed[0].start) / 60 : 99;
-      const startH = ds === todayStr() ? Math.max(0, now.getHours() - 1) : Math.min(state.settings.dayStartHour, Math.floor(first));
+    const scrollKey = `${ds}|${cur.id}`;
+    if (ui.scrolledFor !== scrollKey) {
+      ui.scrolledFor = scrollKey;
+      const first = firstTimed.length ? toMin(firstTimed[0].start) / 60 : 99;
+      const startH = dates.includes(today) ? Math.max(0, now.getHours() - 1) : Math.min(state.settings.dayStartHour, Math.floor(first));
       main.scrollTop = $('.d-grid', main).offsetTop + startH * HOUR - $('.d-head', main).offsetHeight - 4;
     }
 
@@ -373,9 +674,12 @@
     if (gm) gm.onclick = () => { ui.tab = 'more'; localStorage.setItem(TAB_KEY, 'more'); render(); };
     for (const b of $$('.ws-day', main)) b.onclick = () => { setDate(b.dataset.date); render(); };
     for (const b of $$('[data-week]', main)) b.onclick = () => slideWeek(+b.dataset.week > 0 ? 1 : -1);
+    for (const b of $$('[data-range]', main)) b.onclick = () => setRange(b.dataset.range);
+    $('[data-act="ranges"]', main).onclick = () => openRangesSheet();
+    for (const b of $$('[data-dh]', main)) b.onclick = () => { setDate(b.dataset.dh); setRange('d1'); };
     bindWeekSwipe($('.ws-viewport', main));
     for (const b of $$('.d-ev, .ad-chip', main)) {
-      const inst = evs.find((x) => x.id === b.dataset.id);
+      const inst = eventsOn(b.dataset.date || ds).find((x) => x.id === b.dataset.id);
       b.onclick = (e) => { e.stopPropagation(); if (suppressClick) return; if (inst) openEventSheet(inst); };
       // 꾹 눌러 끌면 다른 시간·날짜로 옮기기
       if (inst) pressDrag(b, (e) => {
@@ -389,15 +693,27 @@
           onUnset: timedEv ? () => unsetTime(inst) : null,
           cancelLabel: inst.repeat ? '놓으면 이 날만 삭제' : '놓으면 삭제',
           onCancel: () => deleteEventQuick(inst),
+          aiItem: aiItemOf(inst, b.dataset.date || ds),
         };
       });
     }
     // 빈 시간 누르면 그 시간에 새 일정
     $('.d-cols', main).onclick = (e) => {
       if (e.target.closest('.d-ev') || suppressClick) return;
+      const colEl = e.target.closest('.d-col');
       const y = e.clientY - $('.d-cols', main).getBoundingClientRect().top;
       const s = clamp(Math.floor(y / HOUR * 2) * 30, 0, 23 * 60);
-      openEventSheet({ date: ds, start: toHM(s), end: toHM(Math.min(s + 60, 23 * 60 + 59)) }, true);
+      openEventSheet({ date: colEl ? colEl.dataset.date : ds, start: toHM(s), end: toHM(Math.min(s + 60, 23 * 60 + 59)) }, true);
+    };
+  }
+
+  // AI에게 넘길 일정 설명
+  function aiItemOf(e, d) {
+    const when = e.start && !isMulti(e) ? `${e.start}–${e.end || ''}` : isMulti(e) ? `${e.date}~${e.endDate}` : '하루 종일';
+    return {
+      label: `📅 ${parseYmd(d).getMonth() + 1}/${parseYmd(d).getDate()} ${e.start || ''} ${e.title}`.replace(/\s+/g, ' '),
+      location: e.location || '',
+      text: `일정: ${d} (${WD_NAMES[parseYmd(d).getDay()]}) ${when} ${e.title}${e.location ? ` @${e.location}` : ''}${e.memo ? ` — 메모: ${e.memo}` : ''}`,
     };
   }
 
@@ -538,6 +854,7 @@
       // 꾹 눌러 달력의 다른 날짜로 옮기기
       if (inst) pressDrag(r, () => ({
         title: inst.title, color: inst.color, el: r, dur: 60, grab: 0,
+        aiItem: aiItemOf(inst, inst.date),
         onDrop: (t) => moveEventTo(inst, t),
         cancelLabel: inst.repeat ? '놓으면 이 날만 삭제' : '놓으면 삭제',
         onCancel: () => deleteEventQuick(inst),
@@ -768,20 +1085,28 @@
     const ai = aiCfg();
     const cur = loadMai().app ? currentAi() : '';
     const bg = localStorage.getItem(BG_KEY);
+    const backupT = +localStorage.getItem(BACKUP_KEY) || 0;
+    const backupOld = !backupT || Date.now() - backupT > 14 * 86400000;
+    const backupText = backupT ? `마지막 저장: ${Math.floor((Date.now() - backupT) / 86400000) ? `${Math.floor((Date.now() - backupT) / 86400000)}일 전` : '오늘'}` : '아직 한 번도 저장하지 않았어요';
+    const step = ui.syncStep || 1;
     main.innerHTML = `
-      <section class="mo-card">
+      <div class="mo-search"><input type="search" name="find" placeholder="🔍 설정 찾기 (예: 음력, 백업, 다크)" value="${esc(ui.findSet || '')}"></div>
+      <section class="mo-card" data-words="사용법 도움말 쓰는 법 끄는 법">
+        ${sRow('help', '❓ 사용법', '쓰는 법 · 꾹 눌러 끄는 법 · AI', '<button class="btn sm" data-act="help">열기</button>')}
+      </section>
+      <section class="mo-card" data-words="AI 인공지능 ChatGPT Gemini Claude 키 무료">
         <h3>✨ AI 도우미</h3>
-        <p class="muted">자주 쓰는 AI를 골라 두세요. <b>+ 버튼 → AI에게 부탁하기</b>로 "다음 주 운동 3번 넣어줘" 같은 부탁을 하면, 고른 AI가 열리고 받은 답을 붙여넣으면 바로 일정으로 들어가요. 가입·키 없이 쓸 수 있어요.</p>
+        <p class="muted">자주 쓰는 AI를 골라 두세요. <b>+ → AI에게</b>로 부탁하면 고른 AI가 열리고, 답을 붙여넣으면 일정으로 들어가요. 일정을 꾹 눌러 <b>✨ 칸</b>에 놓아도 돼요. 가입·키 없이 무료예요.</p>
         <div class="ai-tiles">${aiTiles(cur)}</div>
         <details class="adv" ${ai.key ? 'open' : ''}><summary>Claude API 키로 바로 연결 (고급)</summary>
-          <p class="muted">키를 넣으면 앱을 오가지 않고 이 화면에서 바로 답을 받아요. PC 화면의 AI 연결과 같은 키를 씁니다. 사용한 만큼 요금이 나와요.</p>
+          <p class="muted">키를 넣으면 앱을 오가지 않고 이 화면에서 바로 답을 받아요. PC 화면의 AI와 같은 키를 써요. 쓴 만큼 요금이 나와요.</p>
           <label>API 키 <input name="aikey" type="password" placeholder="sk-ant-…" value="${esc(ai.key)}" autocapitalize="off" autocomplete="off"></label>
           <label>모델 <select name="aimodel">${AI_MODELS.map(([id, l]) => `<option value="${id}" ${id === ai.model ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
           <div class="btns"><button class="btn primary" data-act="ai-save">저장</button>${ai.key ? '<button class="btn ghost" data-act="ai-off">키 지우기</button>' : ''}</div>
         </details>
       </section>
-      <section class="mo-card look">
-        <h3>🎨 꾸미기 (나만의 앱)</h3>
+      <section class="mo-card look" data-words="화면 꾸미기 테마 다크 어둡게 밝기 색 배경 사진 앱 이름 기간 하루 3일 빨간 줄 현재 시각">
+        <h3>🎨 화면·꾸미기</h3>
         <div class="look-presets">${LOOKS.map(([k, n, c, b]) => `<button type="button" class="lp ${look.preset === k && !look.accent ? 'on' : ''}" data-look="${k}" style="--c:${c};--b:${b || '#f4f5f7'}"><i></i><span>${n}</span></button>`).join('')}
           <label class="lp lp-any ${look.accent ? 'on' : ''}" style="--c:${look.accent || '#4c6ef5'};--b:#f4f5f7"><i></i><span>직접</span><input type="color" name="accent" value="${look.accent || '#4c6ef5'}"></label></div>
         <div class="drop-file" data-drop role="button" tabindex="0">
@@ -792,14 +1117,11 @@
         </div>
         ${bg ? `<label>배경 어둡게 <input type="range" name="dim" min="0" max="80" value="${look.dim}"></label>
           <label>배경 흐리게 <input type="range" name="blur" min="0" max="16" value="${look.blur}"></label>` : ''}
-        <div class="f-row">
-          <label>밝기
-            <select name="theme">
-              <option value="system" ${st.theme === 'system' ? 'selected' : ''}>휴대폰 따르기</option>
-              <option value="light" ${st.theme === 'light' ? 'selected' : ''}>밝게</option>
-              <option value="dark" ${st.theme === 'dark' ? 'selected' : ''}>어둡게</option>
-            </select></label>
-          <label>앱 이름 <input name="appname" placeholder="나의 일정" value="${esc(look.name)}" maxlength="20"></label>
+        <div class="s-list">
+          ${sRow('theme', '화면 밝기', '어두운 화면은 밤에 눈이 편해요', sSel('theme', [['system', '휴대폰 따라'], ['light', '밝게'], ['dark', '어둡게']], st.theme))}
+          ${sRow('appname', '앱 이름', '위쪽 제목과 홈 화면 이름', `<input name="appname" placeholder="나의 일정" value="${esc(look.name)}" maxlength="20">`)}
+          ${sRow('nowLine', '지금 시각 빨간 줄', '오늘 시간표에 현재 시각을 선으로', sTog('nowLine', st.nowLine))}
+          ${sRow('ranges', '기간 버튼 고르기·만들기', `지금 버튼: ${rangeButtons().map((r) => esc(r.name)).join(' · ')}`, '<button class="btn sm" data-act="ranges">열기</button>')}
         </div>
         <div class="btns small">
           <button class="btn" data-act="look-export">테마 파일로 저장</button>
@@ -807,34 +1129,68 @@
           <button class="btn ghost" data-act="look-reset">처음 모양으로</button>
         </div>
       </section>
-      <section class="mo-card">
-        <h3>⚙️ 설정</h3>
-        <label>숫자만 쓴 1~6시 ("3시 기상")
-          <select name="smallHour">
-            <option value="am" ${st.smallHour === 'am' ? 'selected' : ''}>오전 (3시 → 03:00)</option>
-            <option value="pm" ${st.smallHour === 'pm' ? 'selected' : ''}>오후 (3시 → 15:00)</option>
-          </select></label>
-        <label class="row"><input type="checkbox" name="nowLine" ${st.nowLine ? 'checked' : ''}> 하루 화면에 현재 시각 선 표시</label>
+      <section class="mo-card" data-words="날짜 시간 3시 오전 오후 새벽 한 주 일요일 월요일 공휴일 음력">
+        <h3>🕒 날짜·시간</h3>
+        <div class="s-list">
+          ${sRow('smallHour', '"3시"라고만 쓰면', '빠른 입력에서 오전·오후 없이 1~6시를 쓸 때', sSel('smallHour', [['pm', '오후 3시'], ['am', '새벽 3시']], st.smallHour))}
+          ${sRow('weekStart', '한 주는 무슨 요일부터', '주간 칸과 달력', sSel('weekStart', [[0, '일요일'], [1, '월요일']], st.weekStart))}
+          ${sRow('showHolidays', '공휴일 보이기', '대체공휴일도 빨간 날로', sTog('showHolidays', st.showHolidays))}
+          ${K.supportsLunar ? sRow('lunar', '음력 날짜', '', sSel('lunar', [['off', '안 보이기'], ['some', '1일·15일만'], ['all', '매일']], st.lunar)) : ''}
+        </div>
+      </section>
+      <section class="mo-card" data-words="하루 루틴 템플릿 반복 저장 넣기">
+        ${sRow('routines', '🗓 하루 루틴', `자주 반복하는 하루를 한 번에 넣어요 · ${(state.templates || []).length}개`, '<button class="btn sm" data-act="routines">열기</button>')}
+      </section>
+      <section class="mo-card" data-words="저장 백업 파일 불러오기 동기화 같이 PC GitHub 토큰 열쇠 휴지통 되살리기 지운">
+        <h3>💾 저장·같이 쓰기</h3>
+        <div class="d-card"><span class="d-ic">💾</span><div class="d-main"><b>내 일정 파일로 저장해 두기</b>
+          <p class="muted">폰을 바꾸거나 브라우저 기록을 지워도 이 파일로 되살려요.</p>
+          <p class="${backupOld ? 'warn' : 'muted'}">${backupText}${backupT && backupOld ? ' — 오래됐어요' : ''}</p>
+          <div class="btns"><button class="btn primary" data-act="backup">지금 저장</button><button class="btn" data-act="restore-file">파일 불러오기</button></div></div></div>
+        <div class="d-card sync-card"><span class="d-ic">📱</span><div class="d-main"><b>폰과 PC에서 같이 쓰기</b>
+          ${cfg.token ? `<p class="muted">연결됨 ✓ ${esc(cfg.repo || '')} · ${esc(syncStatus.text || '')}</p>
+            <div class="btns"><button class="btn primary" data-act="sync-now">지금 맞추기</button><button class="btn ghost" data-act="sync-off">연결 끊기</button></div>` : `
+            <p class="muted">한 번만 연결하면 어디서 고쳐도 같아져요. 무료 GitHub 비공개 저장소를 써요.</p>
+            <div class="wz-steps">${['저장소 만들기', '열쇠 만들기', '붙여넣기'].map((t, i) => `<span class="${step === i + 1 ? 'on' : step > i + 1 ? 'done' : ''}">${i + 1}. ${t}</span>`).join('')}</div>
+            <div class="wz-body">${step === 1 ? `<p>① GitHub에 가입(무료)하고 <b>새 저장소</b>를 만들어요. 이름은 아무거나, <b>Private(비공개)</b>를 꼭 골라요.</p>
+              <a class="btn" href="https://github.com/new" target="_blank" rel="noopener">저장소 만들기 ↗</a>` : step === 2 ? `<p>② 앱이 저장소에 쓸 <b>열쇠(토큰)</b>를 만들어요.</p>
+              <ol class="wz-list"><li>Repository access → <b>Only select repositories</b> → 만든 저장소</li><li>Permissions → <b>Contents</b> → <b>Read and write</b></li><li><b>Generate token</b> → <code>github_pat_…</code> 복사</li></ol>
+              <a class="btn" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">열쇠 만들기 ↗</a>` : `<p>③ 저장소 주소와 열쇠를 붙여넣어요. 열쇠는 이 폰에만 저장돼요.</p>
+              <label>저장소 주소 <input name="repo" placeholder="https://github.com/아이디/schedule" value="${esc(cfg.repo || '')}" autocapitalize="off"></label>
+              <label>열쇠 (토큰) <input name="token" type="password" placeholder="github_pat_…" value="" autocapitalize="off"></label>
+              <button class="btn primary wide" data-act="sync-save">연결하기</button>`}</div>
+            <div class="btns wz-nav">${step > 1 ? '<button class="btn ghost" data-act="prev">‹ 이전</button>' : ''}${step < 3 ? '<button class="btn" data-act="next">다음 ›</button>' : ''}</div>`}
+        </div></div>
         <div class="btns">
           <button class="btn" data-act="restore">🗑 지운 것 되살리기 (30분)</button>
           <button class="btn" data-act="pc">PC 화면으로</button>
         </div>
-      <details class="adv sync-card">
-        <summary>PC와 같은 일정 보기 (동기화 · 고급)${cfg.token ? ` <span class="pill">${esc(syncStatus.text || '연결됨')}</span>` : ''}</summary>
-        <p class="muted">${cfg.token ? '연결되어 있어요.' : 'GitHub를 쓰는 경우에만 필요해요. 비공개 저장소와 토큰을 넣으면 PC 화면과 같은 일정이 보여요.'}</p>
-        <label>저장소 <input name="repo" placeholder="아이디/저장소이름" value="${esc(cfg.repo || '')}" autocapitalize="off"></label>
-        <label>토큰 <input name="token" type="password" placeholder="github_pat_…" value="${esc(cfg.token || '')}" autocapitalize="off"></label>
-        <div class="btns">
-          <button class="btn primary" data-act="sync-save">${cfg.token ? '저장하고 동기화' : '연결'}</button>
-          ${cfg.token ? '<button class="btn" data-act="sync-now">지금 동기화</button><button class="btn ghost" data-act="sync-off">끊기</button>' : ''}
-        </div>
-      </details>
       </section>
       <p class="muted foot">홈 화면에 추가하면 앱처럼 열려요 (아이폰: 공유 → 홈 화면에 추가)</p>`;
     const f = (n) => $(`[name="${n}"]`, main);
+    const a = (k, fn) => { const el = $(`[data-act="${k}"]`, main); if (el) el.onclick = fn; };
+    // 설정 찾기: 맞는 칸만 보이기
+    const find = f('find');
+    const filter = () => {
+      const q = find.value.trim().replace(/\s+/g, '');
+      ui.findSet = find.value;
+      for (const sec of $$('section.mo-card', main)) {
+        const words = (sec.dataset.words + sec.textContent).replace(/\s+/g, '');
+        sec.hidden = !!q && !words.toLowerCase().includes(q.toLowerCase());
+      }
+    };
+    find.oninput = filter;
+    if (ui.findSet) filter();
+    a('help', () => openHelpSheet());
+    a('ranges', () => openRangesSheet());
+    a('routines', () => openRoutinesSheet(ui.date));
+    a('backup', () => { exportBackupFile(); render(); });
+    a('restore-file', importBackupFile);
+    a('prev', () => { ui.syncStep = step - 1; render(); });
+    a('next', () => { ui.syncStep = step + 1; render(); });
     // AI
     for (const b of $$('[data-ai]', main)) b.onclick = () => { saveMai({ app: b.dataset.ai }); toast(`${aiName(b.dataset.ai)}을(를) 쓸게요`); render(); };
-    $('[data-act="ai-save"]', main).onclick = () => {
+    a('ai-save', () => {
       const key = f('aikey').value.trim();
       if (!/^sk-/.test(key)) { toast('Anthropic API 키(sk-ant-…)를 넣어 주세요'); return; }
       const c = aiCfg();
@@ -843,12 +1199,10 @@
       saveMai({ app: 'direct' });
       toast('Claude를 바로 연결했어요');
       render();
-    };
-    const aiOff = $('[data-act="ai-off"]', main);
-    if (aiOff) aiOff.onclick = () => { const c = aiCfg(); c.key = ''; localStorage.setItem(AI_KEY, JSON.stringify(c)); if (loadMai().app === 'direct') saveMai({ app: 'claude' }); render(); };
+    });
+    a('ai-off', () => { const c = aiCfg(); c.key = ''; localStorage.setItem(AI_KEY, JSON.stringify(c)); if (loadMai().app === 'direct') saveMai({ app: 'claude' }); render(); });
     // 꾸미기
     for (const b of $$('[data-look]', main)) b.onclick = () => { look.preset = b.dataset.look; look.accent = ''; saveLook(); render(); };
-    // 테마 줄 끝 "직접": 아무 색이나 강조 색으로
     const acc = f('accent');
     acc.oninput = () => { look.accent = acc.value; acc.parentNode.style.setProperty('--c', acc.value); for (const p of $$('.lp', main)) p.classList.toggle('on', p === acc.parentNode); saveLook(); };
     const drop = $('[data-drop]', main);
@@ -861,22 +1215,25 @@
     drop.ondrop = (e) => { e.preventDefault(); e.stopPropagation(); drop.classList.remove('over'); handleLookFile(e.dataTransfer.files[0]); };
     for (const n of ['dim', 'blur']) if (f(n)) f(n).oninput = () => { look[n] = +f(n).value; localStorage.setItem(LOOK_KEY, JSON.stringify(look)); applyTheme(); };
     f('appname').onchange = () => { look.name = f('appname').value.trim(); saveLook(); toast(look.name ? `앱 이름: ${look.name}` : '앱 이름을 기본으로'); };
-    $('[data-act="look-export"]', main).onclick = exportLook;
-    const bgOff = $('[data-act="bg-off"]', main);
-    if (bgOff) bgOff.onclick = () => { localStorage.removeItem(BG_KEY); applyTheme(); render(); toast('배경 사진을 뺐습니다'); };
-    $('[data-act="look-reset"]', main).onclick = () => { look = { preset: 'basic', accent: '', name: '', dim: 35, blur: 0 }; localStorage.removeItem(BG_KEY); saveLook(); render(); toast('처음 모양으로 돌렸습니다'); };
+    a('look-export', exportLook);
+    a('bg-off', () => { localStorage.removeItem(BG_KEY); applyTheme(); render(); toast('배경 사진을 뺐습니다'); });
+    a('look-reset', () => { look = { preset: 'basic', accent: '', name: '', dim: 35, blur: 0 }; localStorage.removeItem(BG_KEY); saveLook(); render(); toast('처음 모양으로 돌렸습니다'); });
+    // 설정 줄
     f('theme').onchange = (e) => mutate(null, (s) => { s.settings.theme = e.target.value; });
-    // 입력
     f('smallHour').onchange = (e) => mutate(null, (s) => { s.settings.smallHour = e.target.value; });
     f('nowLine').onchange = (e) => mutate(null, (s) => { s.settings.nowLine = e.target.checked; });
+    f('weekStart').onchange = (e) => mutate(null, (s) => { s.settings.weekStart = +e.target.value; });
+    f('showHolidays').onchange = (e) => mutate(null, (s) => { s.settings.showHolidays = e.target.checked; });
+    if (f('lunar')) f('lunar').onchange = (e) => mutate(null, (s) => { s.settings.lunar = e.target.value; });
     // 기타
-    $('[data-act="restore"]', main).onclick = openRecentDeleted;
-    $('[data-act="pc"]', main).onclick = () => { localStorage.setItem('schedule.view', 'pc'); location.href = 'index.html'; };
+    a('restore', openRecentDeleted);
+    a('pc', () => { localStorage.setItem('schedule.view', 'pc'); location.href = 'index.html'; });
     // 동기화
-    $('[data-act="sync-save"]', main).onclick = async () => {
+    a('sync-save', async () => {
       const repo = f('repo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/$/, '');
       const token = f('token').value.trim();
-      if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !token) { toast('저장소(아이디/이름)와 토큰을 넣어 주세요'); return; }
+      if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) { toast('저장소 주소를 확인해 주세요'); return; }
+      if (!token) { toast('열쇠(토큰)를 붙여넣어 주세요'); return; }
       syncCfg = { repo, branch: cfg.branch || 'data', token, path: 'schedule.json' };
       localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg));
       setSyncStatus('확인 중…', 'busy');
@@ -886,11 +1243,9 @@
         await syncNow();
       } catch (e) { setSyncStatus(`연결 실패: ${syncErrorText(e)}`, 'err'); }
       render();
-    };
-    const now = $('[data-act="sync-now"]', main);
-    if (now) now.onclick = async () => { await syncNow(); render(); };
-    const off = $('[data-act="sync-off"]', main);
-    if (off) off.onclick = () => { syncCfg = {}; localStorage.removeItem(SYNC_KEY); setSyncStatus('', ''); render(); };
+    });
+    a('sync-now', async () => { await syncNow(); render(); });
+    a('sync-off', () => { syncCfg = {}; localStorage.removeItem(SYNC_KEY); setSyncStatus('', ''); ui.syncStep = 1; render(); });
   }
 
   // 사진 → 배경, .json → 테마
@@ -1013,7 +1368,7 @@
     if (ui.tab === 'tasks') openTaskSheet({ date: null }, true);
     else openEventSheet({ date, start: null }, true);
   }
-  const kindSeg = (kind) => `<div class="seg kind-seg">${[['event', '🗓️ 일정'], ['task', '☑️ 할 일'], ['ai', '✨ AI에게']]
+  const kindSeg = (kind) => `<div class="seg kind-seg">${[['event', '🗓️ 일정'], ['task', '☑️ 할 일'], ['ai', '✨ AI에게'], ['routine', '🔁 루틴']]
     .map(([k, l]) => `<button type="button" data-kind="${k}" class="${k === kind ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   // 제목 없이 저장하려 하면: 저장하지 않고 제목 칸을 알려 줌
   function needTitle(input) {
@@ -1033,6 +1388,7 @@
       const date = getDate() || ui.date;
       if (b.dataset.kind === 'event') openEventSheet({ date, start: null, title: text }, true);
       else if (b.dataset.kind === 'task') openTaskSheet({ date: ui.tab === 'tasks' ? null : date, title: text }, true);
+      else if (b.dataset.kind === 'routine') openRoutinesSheet(date);
       else openAiSheet(date, text);
     };
   }
@@ -1120,12 +1476,14 @@ ${ask}
     if (msg.stop_reason === 'refusal') throw new Error('AI가 이 부탁에는 답하지 않았습니다');
     return msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
   }
-  function openAiSheet(date = ui.date, ask0 = '') {
+  function openAiSheet(date = ui.date, ask0 = '', item = null) {
     const pending = loadPending();
     let app = currentAi();
     // AI 앱에 다녀온 경우: 답 넣기가 맨 위, 질문 부분은 접어 둠
-    const back = !!(pending && app !== 'direct' && !ask0);
-    const step1 = `<textarea name="ask" rows="3" placeholder="무엇을 도와드릴까요? 예: 다음 주 평일 저녁에 운동 3번 넣어줘">${esc(ask0 || (pending ? pending.ask : ''))}</textarea>
+    const back = !!(pending && app !== 'direct' && !ask0 && !item);
+    const itemSugs = item ? [...(item.location ? ['가는 길과 걸리는 시간 알려줘', '근처 주차할 곳 찾아줘'] : []), '미리 챙길 것 알려줘', '옮기기 좋은 빈 시간 찾아줘'] : [];
+    const step1 = `${item ? `<div class="ai-att"><span class="ai-chip">${esc(item.label)}</span><small>이 일정에 대해 물어봐요</small></div>
+      <div class="ai-ex att">${itemSugs.map((x) => `<button type="button" data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''}<textarea name="ask" rows="3" placeholder="무엇을 도와드릴까요? 예: 다음 주 평일 저녁에 운동 3번 넣어줘">${esc(ask0 || (pending ? pending.ask : ''))}</textarea>
       <div class="ai-ex">${AI_EXAMPLES.map((x) => `<button type="button" data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div>
       <div><span class="lbl">어떤 AI에게 물어볼까요?</span><div class="ai-tiles small">${aiTiles(app)}</div></div>
       <button class="btn primary wide" data-act="ask"></button>`;
@@ -1188,7 +1546,7 @@ ${ask}
       askBtn.onclick = async () => {
         const ask = f('ask').value.trim();
         if (!ask) { toast('무엇을 부탁할지 써 주세요'); f('ask').focus(); return; }
-        const prompt = buildAiPrompt(ask, date);
+        const prompt = buildAiPrompt(item ? `[이 일정에 대해]\n- ${item.text}\n\n${ask}` : ask, date);
         if (app === 'direct') {
           askBtn.disabled = true;
           askBtn.textContent = 'AI가 생각하는 중…';
@@ -1198,12 +1556,13 @@ ${ask}
           return;
         }
         const a = AI_APPS.find((x) => x[0] === app) || AI_APPS[0];
-        let copied = false;
-        try { await navigator.clipboard.writeText(prompt); copied = true; } catch (e) { /* 복사 못 함 */ }
+        // 새 창은 누른 즉시 열어야 막히지 않음. 복사는 함께 시작해 두고 잠깐만 기다림
+        const copying = navigator.clipboard ? navigator.clipboard.writeText(prompt).then(() => true, () => false) : Promise.resolve(false);
         const withQ = a[4] && encodeURIComponent(prompt).length < 7000;
         localStorage.setItem(AI_PENDING, JSON.stringify({ ask, date, app, at: Date.now() }));
         $('.ai-step2', m).hidden = false;
         window.open(withQ ? a[3] + encodeURIComponent(prompt) : a[3], '_blank');
+        const copied = await Promise.race([copying, new Promise((r) => setTimeout(() => r(false), 800))]);
         toast(withQ ? `${a[1]}에 질문을 넣어 열었어요` : copied ? `질문을 복사했어요. ${a[1]}에 붙여넣어 보내세요` : `${a[1]}을(를) 열었어요`);
       };
     });
@@ -1620,6 +1979,18 @@ ${ask}
     x.classList.remove('hot');
     void x.offsetWidth; // 나타나는 움직임이 보이도록
     x.classList.add('show');
+    if (opts.aiItem) {
+      let az = $('#m-ai-drop');
+      if (!az) {
+        az = document.createElement('div');
+        az.id = 'm-ai-drop';
+        az.innerHTML = '<span class="x" aria-hidden="true">✨</span><small>AI에게 묻기</small>';
+        document.body.appendChild(az);
+      }
+      az.classList.remove('hot');
+      void az.offsetWidth;
+      az.classList.add('show');
+    }
     if (opts.el) opts.el.classList.add('lifted');
     document.body.classList.add('m-dragging');
     if (opts.el && !localStorage.getItem(HINT_KEY)) { localStorage.setItem(HINT_KEY, '1'); const c = $('.coach'); if (c) c.remove(); }
@@ -1636,6 +2007,11 @@ ${ask}
   }
 
   function dropTargetAt(x, y) {
+    const az = drag.aiItem && $('#m-ai-drop');
+    if (az && az.classList.contains('show')) {
+      const r = az.getBoundingClientRect();
+      if (Math.hypot(x - (r.left + r.width / 2), y - (r.top + r.height / 2)) < 56) return { type: 'ai' };
+    }
     const xz = $('#m-cancel');
     if (xz) {
       const r = xz.getBoundingClientRect();
@@ -1648,7 +2024,8 @@ ${ask}
       const r = cols.getBoundingClientRect();
       const dur = Math.min(drag.dur, 24 * 60 - SNAP);
       const min = clamp(Math.round(((y - r.top) / HOUR * 60 - drag.grab) / SNAP) * SNAP, 0, 24 * 60 - dur);
-      return { type: 'time', date: ui.date, min };
+      const col = el.closest('.d-col');
+      return { type: 'time', date: col ? col.dataset.date : ui.date, min, col };
     }
     const day = el.closest('.ws-day, .mo-cell');
     if (day) return { type: 'day', date: day.dataset.date, el: day };
@@ -1668,10 +2045,13 @@ ${ask}
     for (const d of $$('.drop-on')) d.classList.remove('drop-on');
     const xz = $('#m-cancel');
     if (xz) xz.classList.toggle('hot', !!t && t.type === 'cancel');
+    const az = $('#m-ai-drop');
+    if (az) az.classList.toggle('hot', !!t && t.type === 'ai');
     drag.ghost.classList.toggle('cancel', !!t && t.type === 'cancel');
     let ind = $('.d-drop');
     if (t && t.type === 'time') {
-      const cols = $('.d-cols');
+      const cols = t.col || $('.d-cols');
+      if (ind && ind.parentNode !== cols) { ind.remove(); ind = null; }
       if (!ind) { ind = document.createElement('div'); ind.className = 'd-drop'; cols.appendChild(ind); }
       const end = Math.min(t.min + drag.dur, 24 * 60 - 1);
       ind.style.setProperty('--c', drag.color || COLORS[0]);
@@ -1684,6 +2064,7 @@ ${ask}
       if (t && t.el) t.el.classList.add('drop-on');
       $('small', drag.ghost).textContent = !t ? '여기서 놓으면 제자리로'
         : t.type === 'cancel' ? (drag.cancelLabel || '놓으면 취소')
+        : t.type === 'ai' ? '놓으면 AI에게 이 일정 묻기'
         : t.type === 'unset' ? '놓으면 시간 빼고 위 칸으로'
         : `${shortDate(t.date)}로 옮기기`;
     }
@@ -1728,10 +2109,13 @@ ${ask}
     }
     const xz = $('#m-cancel');
     if (xz) xz.classList.remove('show', 'hot');
+    const az = $('#m-ai-drop');
+    if (az) az.classList.remove('show', 'hot');
     suppressClick = true;
     setTimeout(() => { suppressClick = false; }, 400);
     if (back) return;
-    if (d.target.type === 'cancel') { if (d.onCancel) d.onCancel(); }
+    if (d.target.type === 'ai') openAiSheet(ui.date, '', d.aiItem);
+    else if (d.target.type === 'cancel') { if (d.onCancel) d.onCancel(); }
     else if (d.target.type === 'unset') d.onUnset();
     else d.onDrop(d.target);
   }
@@ -1891,7 +2275,8 @@ ${ask}
 
   /* ───────── 탭 · 버튼 · 밀어서 넘기기 ───────── */
   for (const b of $$('#m-tabs button')) b.onclick = () => {
-    if (ui.tab === b.dataset.tab) { main.scrollTop = 0; if (ui.tab === 'day') ui.scrolledFor = null; }
+    if (ui.tab === b.dataset.tab && ui.tab === 'day') { goHome(); return; }
+    if (ui.tab === b.dataset.tab) main.scrollTop = 0;
     ui.tab = b.dataset.tab;
     localStorage.setItem(TAB_KEY, ui.tab);
     main.scrollTop = 0;
