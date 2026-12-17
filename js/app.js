@@ -2594,6 +2594,9 @@
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     navigator.serviceWorker.register('sw.js').catch(() => { /* 설치 기능 없이도 동작 */ });
   }
+  // 휴대폰 전용 화면으로 가면 "PC 화면 고정"을 풂
+  const mBtn = $('#btn-mobile');
+  if (mBtn) mBtn.onclick = () => { try { localStorage.removeItem('schedule.view'); } catch (e) { /* 무시 */ } };
   // 아침 브리핑 (AI 연결 + 켜 둔 경우, 하루 한 번)
   setTimeout(() => { if (window.ScheduleAI && window.ScheduleAI.maybeBrief) window.ScheduleAI.maybeBrief(); }, 1200);
   // 창 크기·AI 창 열림 등으로 보드 크기가 바뀌면 너비 조절 손잡이 위치 다시 잡기

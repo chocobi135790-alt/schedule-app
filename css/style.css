@@ -818,3 +818,10 @@ body.drag-event .panel-tasks.over::after { background: color-mix(in srgb, color-
 }
 .col-resizer:hover::after, .col-resizer.active::after { background: var(--accent); height: 64px; }
 body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none; }
+
+/* 휴대폰 전용 화면으로 가는 버튼 (좁은 화면에서만) */
+#btn-mobile { display: none; text-decoration: none; align-items: center; }
+@media (max-width: 700px) {
+  #btn-mobile { display: inline-flex; color: var(--accent); font-weight: 700; }
+  #btn-layout { display: none; }
+}
