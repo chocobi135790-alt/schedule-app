@@ -841,6 +841,8 @@
 
     el.querySelector('[data-act="prev"]').onclick = () => { ui.viewMonth = ymd(new Date(y, m - 2, 1)).slice(0, 7); render(); };
     el.querySelector('[data-act="next"]').onclick = () => { ui.viewMonth = ymd(new Date(y, m, 1)).slice(0, 7); render(); };
+    dwellFlip(el.querySelector('[data-act="prev"]'));
+    dwellFlip(el.querySelector('[data-act="next"]'));
     el.querySelector('[data-act="today"]').onclick = () => goDate(todayStr());
 
     $('.cal-agenda', el).onclick = (e) => {
@@ -1116,6 +1118,8 @@
     el.querySelector('[data-act="tpl"]').onclick = openTemplates;
     el.querySelector('[data-act="prev"]').onclick = () => goDate(ymd(addDays(parseYmd(date), -step)));
     el.querySelector('[data-act="next"]').onclick = () => goDate(ymd(addDays(parseYmd(date), step)));
+    dwellFlip(el.querySelector('[data-act="prev"]'));
+    dwellFlip(el.querySelector('[data-act="next"]'));
     el.querySelector('[data-act="today"]').onclick = () => goDate(todayStr());
     for (const b of $$('.tl-day', el)) b.onclick = () => { ui.selectedDate = b.dataset.date; render(); };
     for (const a of $$('.allday-ev', el)) a.onclick = () => openEventModal(getInst(a.dataset.date, a.dataset.id));
@@ -1152,20 +1156,27 @@
       col.onpointerdown = (e) => {
         if (e.button !== 0 || e.pointerType === 'touch' || e.target.closest('.tl-ev')) return;
         const a = minuteAt(e.clientY), y0 = e.clientY;
-        let ghost = null, s = a, en = a + SNAP;
+        let ghost = null, s = a, en = a + SNAP, lastY = y0;
         if (col.setPointerCapture) col.setPointerCapture(e.pointerId);
-        col.onpointermove = (m) => {
-          if (!ghost && Math.abs(m.clientY - y0) < 6) return;
-          if (!ghost) { ghost = document.createElement('div'); ghost.className = 'tl-ghost'; col.appendChild(ghost); }
-          const b = minuteRound(m.clientY);
+        const draw = (y) => {
+          const b = minuteRound(y);
           if (b > a) { s = a; en = Math.max(b, a + SNAP); } else { s = Math.min(b, a); en = a + SNAP; }
           en = Math.min(en, 24 * 60 - 1);
           ghost.style.top = `${s / 60 * HOUR_PX}px`;
           ghost.style.height = `${Math.max((en - s) / 60 * HOUR_PX - 2, 10)}px`;
           ghost.textContent = `${toHM(s)}–${toHM(en)}`;
         };
+        const scroller = edgeScroller(() => { if (ghost) draw(lastY); });
+        col.onpointermove = (m) => {
+          if (!ghost && Math.abs(m.clientY - y0) < 6) return;
+          if (!ghost) { ghost = document.createElement('div'); ghost.className = 'tl-ghost'; col.appendChild(ghost); }
+          lastY = m.clientY;
+          draw(lastY);
+          scroller.move(m.clientX, m.clientY);
+        };
         const finish = (cancel) => {
           col.onpointermove = null; col.onpointerup = null; col.onpointercancel = null;
+          scroller.stop();
           if (!ghost) return;
           ghost.remove();
           if (!cancel) openEventModal({ date: ds, start: toHM(s), end: toHM(en) }, true);
@@ -1176,7 +1187,7 @@
       // 할 일을 끌어다 놓으면 일정으로 바뀜
       let dropEl = null;
       col.ondragover = (e) => {
-        if (!e.dataTransfer.types.includes('text/task')) return;
+        if (!e.dataTransfer.types.includes('text/task') && !e.dataTransfer.types.includes('text/event')) return;
         e.preventDefault();
         const s = minuteAt(e.clientY);
         if (!dropEl) { dropEl = document.createElement('div'); dropEl.className = 'tl-drop'; col.appendChild(dropEl); }
@@ -1187,6 +1198,20 @@
         e.preventDefault();
         endItemDrag();
         if (dropEl) { dropEl.remove(); dropEl = null; }
+        const evRaw = e.dataTransfer.getData('text/event');
+        if (evRaw) {
+          const d = JSON.parse(evRaw);
+          const inst = instOf(d.id, d.occ);
+          if (!inst) return;
+          if (isMulti(inst)) { moveEventByDays(d.id, d.occ, dayDiff(inst.date, ds)); return; }
+          const st0 = minuteAt(e.clientY);
+          const len = inst.start ? Math.max(toMin(inst.end) - toMin(inst.start), SNAP) : 60;
+          const changes = { date: ds, start: toHM(st0), end: toHM(Math.min(st0 + len, 24 * 60 - 1)) };
+          const label = `"${inst.title}"을(를) ${formatDateKo(ds)} ${changes.start}–${changes.end}로 옮겼습니다`;
+          if (inst.repeat) changeOccurrence(inst, 'one', changes, `${label} (이 날만)`);
+          else mutate(label, (st) => { const x = findEvent(st, inst.id); if (x) Object.assign(x, changes); });
+          return;
+        }
         const id = e.dataTransfer.getData('text/task');
         if (!id) return;
         const s = minuteAt(e.clientY);
@@ -1199,77 +1224,248 @@
       };
     }
 
-    // 일정 블록: 끌어서 시간·날짜 이동, 아래 가장자리로 길이 조절, 클릭하면 편집
+    // 일정 블록: 끌어서 시간·날짜 이동 (위아래 끝에 대면 저절로 넘어가고, 좌우 끝에 대고 있으면 이전·다음 기간으로,
+    // 달력 칸에 놓으면 그 날 같은 시간으로), 아래 가장자리로 길이 조절, 클릭하면 편집
     for (const block of $$('.tl-ev', el)) {
       block.onpointerdown = (e) => {
         if (e.button !== 0) return;
         const ev = getInst(block.dataset.date, block.dataset.id);
         if (!ev) return;
-        const mode = e.target.classList.contains('resize') ? 'resize' : 'move';
-        const x0 = e.clientX, y0 = e.clientY;
+        if (!e.target.classList.contains('resize')) { startTimelineMove(block, ev, e); return; }
+        // 길이 조절: 끝 시각 = 손가락(마우스) 위치. 위아래 끝에 대면 저절로 넘어감
         const s0 = toMin(ev.start), e0 = Math.max(toMin(ev.end), s0 + SNAP);
-        const idx = dates.indexOf(block.dataset.date);
-        const colW = block.parentElement.getBoundingClientRect().width;
-        let ns = s0, ne = e0, dd = 0, moved = false, target = null; // target: 'trash' | 'task' | null
+        const y0 = e.clientY;
+        let ne = e0, moved = false, lastY = y0;
         if (block.setPointerCapture) block.setPointerCapture(e.pointerId);
         const timeEl = $('.ev-time', block);
-
+        const apply = (y) => {
+          ne = clamp(minuteRound(y), s0 + SNAP, 24 * 60 - 1);
+          block.style.height = `${Math.max((ne - s0) / 60 * HOUR_PX, 20) - 2}px`;
+          if (timeEl) timeEl.textContent = `${toHM(s0)}–${toHM(ne)}`;
+        };
+        const scroller = edgeScroller(() => apply(lastY));
         block.onpointermove = (m) => {
-          const dx = m.clientX - x0, dy = m.clientY - y0;
-          if (!moved && Math.abs(dy) < 4 && Math.abs(dx) < 6) return;
-          if (!moved && mode === 'move') startItemDrag('event');
+          if (!moved && Math.abs(m.clientY - y0) < 4) return;
           moved = true;
           block.classList.add('dragging');
-          // 화면 아래 삭제 칸이나 할 일 목록 위에 있는지
-          if (mode === 'move') {
-            const tp = $('.panel-tasks');
-            target = inRect(dropZone(), m.clientX, m.clientY) ? 'trash' : inRect(tp, m.clientX, m.clientY) ? 'task' : null;
-            dropZone().classList.toggle('over', target === 'trash');
-            if (tp) tp.classList.toggle('over', target === 'task');
-            block.classList.toggle('to-remove', !!target);
-            if (target) {
-              block.style.top = `${s0 / 60 * HOUR_PX}px`;
-              block.style.transform = '';
-              if (timeEl) timeEl.textContent = target === 'trash' ? '놓으면 삭제' : '놓으면 할 일로';
-              return;
-            }
-          }
-          const d = Math.round(dy / HOUR_PX * 60 / SNAP) * SNAP;
-          if (mode === 'move') {
-            ns = clamp(s0 + d, 0, 24 * 60 - (e0 - s0));
-            ne = ns + (e0 - s0);
-            dd = n > 1 ? clamp(Math.round(dx / colW), -idx, n - 1 - idx) : 0;
-            block.style.transform = dd ? `translateX(${dd * colW}px)` : '';
-          } else {
-            ne = clamp(e0 + d, s0 + SNAP, 24 * 60 - 1);
-          }
-          block.style.top = `${ns / 60 * HOUR_PX}px`;
-          block.style.height = `${Math.max((ne - ns) / 60 * HOUR_PX, 20) - 2}px`;
-          if (timeEl) timeEl.textContent = `${toHM(ns)}–${toHM(ne)}`;
+          lastY = m.clientY;
+          apply(lastY);
+          scroller.move(m.clientX, m.clientY);
         };
-        block.onpointercancel = () => {
+        const done = (cancel) => {
           block.onpointermove = null; block.onpointerup = null; block.onpointercancel = null;
-          endItemDrag();
-          render();
-        };
-        block.onpointerup = () => {
-          block.onpointermove = null;
-          block.onpointerup = null;
-          block.onpointercancel = null;
-          endItemDrag();
-          if (!moved) { openEventModal(ev); return; }
-          if (target === 'trash') { render(); deleteEventByDrag(ev); return; }
-          if (target === 'task') { eventToTask(ev); return; }
-          const newDate = dates[idx + dd];
-          if (ns === s0 && ne === e0 && newDate === ev.date) { render(); return; }
-          const changes = { date: newDate, start: toHM(ns), end: toHM(ne) };
-          const label = `${newDate !== ev.date ? `${formatDateKo(newDate)} ` : ''}${toHM(ns)}–${toHM(ne)}로 바꿨습니다`;
+          scroller.stop();
+          if (!moved) { if (!cancel) openEventModal(ev); return; }
+          if (cancel || ne === e0) { render(); return; }
+          const changes = { end: toHM(ne) };
+          const label = `${toHM(s0)}–${toHM(ne)}로 바꿨습니다`;
           if (ev.repeat) changeOccurrence(ev, 'one', changes, `${label} (이 날만)`);
           else mutate(label, (s) => { const x = findEvent(s, ev.id); if (x) Object.assign(x, changes); });
         };
+        block.onpointerup = () => done(false);
+        block.onpointercancel = () => done(true);
       };
     }
   }
+
+  /* ───────── 타임라인 일정 끌기 (화면 끝과 끝까지) ───────── */
+  // 끄는 동안 타임라인 위·아래 끝에 대면 저절로 스크롤. onTick: 스크롤될 때마다 위치를 다시 계산
+  function edgeScroller(onTick) {
+    let x = null, y = null, raf = 0;
+    const loop = () => {
+      raf = 0;
+      const sc = $('.tl-scroll');
+      if (!sc || y == null) return;
+      const r = sc.getBoundingClientRect();
+      const EDGE = 48;
+      let v = 0;
+      if (x >= r.left - 40 && x <= r.right + 40 && !inRect(dropZone(), x, y)) {
+        if (y < r.top + EDGE && y > r.top - 80) v = -(r.top + EDGE - y) / 3;
+        else if (y > r.bottom - EDGE && y < r.bottom + 60) v = (y - (r.bottom - EDGE)) / 3;
+      }
+      v = clamp(Math.round(v), -32, 32);
+      if (!v) return;
+      const before = sc.scrollTop;
+      sc.scrollTop += v;
+      ui.tlScroll = sc.scrollTop;
+      if (sc.scrollTop !== before) onTick();
+      raf = setTimeout(loop, 16);
+    };
+    return {
+      move(nx, ny) { x = nx; y = ny; if (!raf) raf = setTimeout(loop, 16); },
+      stop() { y = null; clearTimeout(raf); raf = 0; },
+    };
+  }
+
+  // 일정 옮기기: 문서 전체에서 따라가서, 이전·다음 기간으로 화면이 다시 그려져도 계속 끌 수 있음
+  let tlMoving = false;
+  function startTimelineMove(block, ev, e0) {
+    const x0 = e0.clientX, y0 = e0.clientY;
+    const s0 = toMin(ev.start), dur = Math.max(toMin(ev.end), s0 + SNAP) - s0;
+    const br = block.getBoundingClientRect();
+    const grab = (y0 - br.top) / HOUR_PX * 60;
+    const offX = Math.min(x0 - br.left, 60);
+    let moved = false, ghost = null, drop = null, edge = 0, edgeTimer = 0, pages = 0;
+    let last = { x: x0, y: y0 };
+    const hints = [];
+    const scroller = edgeScroller(() => update(last.x, last.y));
+    const shortDate = (ds) => { const d = parseYmd(ds); return `${d.getMonth() + 1}/${d.getDate()}(${WD_NAMES[d.getDay()]})`; };
+    const pageWord = () => { const n = (timelinePanel() || {}).days || 1; return n === 7 ? ['지난주', '다음 주'] : n === 3 ? ['이전 3일', '다음 3일'] : ['전날', '다음 날']; };
+
+    const flip = (side) => {
+      const n = (timelinePanel() || {}).days || 1;
+      ui.selectedDate = ymd(addDays(parseYmd(ui.selectedDate), side * n));
+      ui.viewMonth = ui.selectedDate.slice(0, 7);
+      pages += side;
+      render();
+      update(last.x, last.y);
+    };
+    const setEdge = (side) => {
+      if (side === edge) return;
+      edge = side;
+      clearTimeout(edgeTimer);
+      hints.forEach((h, i) => h.classList.toggle('on', (i === 0 ? -1 : 1) === side));
+      if (side) edgeTimer = setTimeout(function again() { flip(side); edgeTimer = setTimeout(again, 900); }, 600);
+    };
+    const placeHints = () => {
+      const sc = $('.tl-scroll'), cols = $$('.tl-col');
+      if (!sc || !cols.length) { hints.forEach((h) => { h.hidden = true; }); return; }
+      const r = sc.getBoundingClientRect(), a = cols[0].getBoundingClientRect(), b = cols[cols.length - 1].getBoundingClientRect();
+      const [prevW, nextW] = pageWord();
+      [[a.left, `‹ ${prevW}`], [b.right - 30, `${nextW} ›`]].forEach(([left, text], i) => {
+        const h = hints[i];
+        h.hidden = false;
+        h.textContent = text;
+        Object.assign(h.style, { left: `${left}px`, top: `${r.top + 8}px`, height: `${Math.max(60, r.height - 16)}px` });
+      });
+    };
+    const freeGhost = (x, y, text) => {
+      ghost.classList.add('free');
+      Object.assign(ghost.style, { left: `${x - offX}px`, top: `${y - 14}px`, width: '170px', height: '' });
+      const t = $('.ev-time', ghost);
+      if (t) t.textContent = text;
+    };
+
+    function update(x, y) {
+      if (!ghost) return;
+      placeHints();
+      $$('.cal-cell.drop').forEach((c) => c.classList.remove('drop'));
+      // 삭제 칸 · 할 일 목록
+      const tp = $('.panel-tasks');
+      const zone = inRect(dropZone(), x, y) ? 'trash' : inRect(tp, x, y) ? 'task' : null;
+      dropZone().classList.toggle('over', zone === 'trash');
+      if (tp) tp.classList.toggle('over', zone === 'task');
+      ghost.classList.toggle('to-remove', !!zone);
+      if (zone) { drop = zone; setEdge(0); freeGhost(x, y, zone === 'trash' ? '놓으면 삭제' : '놓으면 할 일로'); return; }
+      // 타임라인 칸
+      const cols = $$('.tl-col'), grid = $('.tl-grid'), sc = $('.tl-scroll');
+      if (cols.length && grid && sc) {
+        const sr = sc.getBoundingClientRect();
+        const a = cols[0].getBoundingClientRect(), b = cols[cols.length - 1].getBoundingClientRect();
+        if (y >= sr.top - 40 && y <= sr.bottom + 40 && x >= a.left - 40 && x <= b.right + 40) {
+          setEdge(x < a.left + 30 ? -1 : x > b.right - 30 ? 1 : 0);
+          const col = cols.find((c) => { const r = c.getBoundingClientRect(); return x >= r.left && x < r.right; }) || (x < a.left ? cols[0] : cols[cols.length - 1]);
+          const gr = grid.getBoundingClientRect(), cr = col.getBoundingClientRect();
+          const ns = clamp(Math.round(((y - gr.top) / HOUR_PX * 60 - grab) / SNAP) * SNAP, 0, 24 * 60 - dur);
+          drop = { kind: 'time', date: col.dataset.date, ns };
+          ghost.classList.remove('free');
+          Object.assign(ghost.style, { left: `${cr.left + 2}px`, width: `${cr.width - 4}px`, top: `${gr.top + ns / 60 * HOUR_PX}px`, height: `${Math.max(dur / 60 * HOUR_PX, 20) - 2}px` });
+          const t = $('.ev-time', ghost);
+          if (t) t.textContent = `${drop.date !== ev.date ? shortDate(drop.date) + ' ' : ''}${toHM(ns)}–${toHM(Math.min(ns + dur, 24 * 60 - 1))}`;
+          return;
+        }
+      }
+      setEdge(0);
+      // 달력 칸: 그 날 같은 시간으로
+      const cell = document.elementsFromPoint(x, y).find((n) => n.classList && n.classList.contains('cal-cell'));
+      if (cell) {
+        cell.classList.add('drop');
+        drop = { kind: 'day', date: cell.dataset.date };
+        freeGhost(x, y, `${shortDate(cell.dataset.date)} ${ev.start}–${ev.end}`);
+        return;
+      }
+      drop = null;
+      freeGhost(x, y, '여기에 놓으면 취소');
+    }
+
+    const onMove = (m) => {
+      last = { x: m.clientX, y: m.clientY };
+      if (!moved) {
+        if (Math.abs(m.clientY - y0) < 4 && Math.abs(m.clientX - x0) < 6) return;
+        moved = true;
+        tlMoving = true;
+        startItemDrag('event');
+        document.body.classList.add('tl-moving');
+        ghost = block.cloneNode(true);
+        ghost.classList.add('tl-float');
+        ghost.classList.remove('dragging', 'stack');
+        const rz = $('.resize', ghost); if (rz) rz.remove();
+        ghost.style.zIndex = '';
+        document.body.appendChild(ghost);
+        block.classList.add('drag-src');
+        for (let i = 0; i < 2; i++) { const h = document.createElement('div'); h.className = 'tl-edge'; document.body.appendChild(h); hints.push(h); }
+      }
+      update(m.clientX, m.clientY);
+      scroller.move(m.clientX, m.clientY);
+    };
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('keydown', onKey, true);
+      scroller.stop();
+      clearTimeout(edgeTimer);
+      tlMoving = false;
+      if (ghost) ghost.remove();
+      hints.forEach((h) => h.remove());
+      $$('.cal-cell.drop').forEach((c) => c.classList.remove('drop'));
+      document.body.classList.remove('tl-moving');
+      endItemDrag();
+    };
+    function onUp() {
+      cleanup();
+      if (!moved) { openEventModal(ev); return; }
+      if (drop === 'trash') { render(); deleteEventByDrag(ev); return; }
+      if (drop === 'task') { eventToTask(ev); return; }
+      let changes = null;
+      if (drop && drop.kind === 'time' && (drop.date !== ev.date || drop.ns !== s0)) {
+        changes = { date: drop.date, start: toHM(drop.ns), end: toHM(Math.min(drop.ns + dur, 24 * 60 - 1)) };
+      } else if (drop && drop.kind === 'day' && drop.date !== ev.date) {
+        changes = { date: drop.date };
+      }
+      if (!changes) { render(); if (!drop && pages) toast('옮기지 않았습니다'); return; }
+      const label = `${changes.date !== ev.date ? `${formatDateKo(changes.date)} ` : ''}${changes.start ? `${changes.start}–${changes.end}` : `${ev.start}–${ev.end}`}로 옮겼습니다`;
+      if (ev.repeat) changeOccurrence(ev, 'one', changes, `${label} (이 날만)`);
+      else mutate(label, (s) => { const x = findEvent(s, ev.id); if (x) Object.assign(x, changes); });
+    }
+    function onCancel() { cleanup(); render(); }
+    function onKey(k) { if (k.key === 'Escape') { k.preventDefault(); k.stopPropagation(); drop = null; cleanup(); render(); } }
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('keydown', onKey, true);
+  }
+
+  // 달력 칸 일정(끌어 놓기)이 ‹ › 버튼 위에 머물면 이전·다음으로 넘김 — 다른 달·다른 주까지 끌고 갈 수 있게
+  function dwellFlip(btn) {
+    const accepts = (e) => e.dataTransfer && (e.dataTransfer.types.includes('text/task') || e.dataTransfer.types.includes('text/event'));
+    btn.ondragover = (e) => {
+      if (!accepts(e)) return;
+      e.preventDefault();
+      if (btn._dwell) return;
+      btn.classList.add('dwell');
+      btn._dwell = setTimeout(() => { btn._dwell = null; btn.classList.remove('dwell'); btn.click(); }, 550);
+    };
+    btn.ondragleave = () => { clearTimeout(btn._dwell); btn._dwell = null; btn.classList.remove('dwell'); };
+    btn.ondrop = (e) => { e.preventDefault(); clearTimeout(btn._dwell); btn._dwell = null; btn.classList.remove('dwell'); };
+  }
+  // 끄던 칸이 화면이 바뀌며 사라져도 끝나면 삭제 칸·표시를 정리
+  let lastDragOver = 0;
+  document.addEventListener('dragover', () => { lastDragOver = Date.now(); }, true);
+  document.addEventListener('drop', () => { setTimeout(endItemDrag, 0); }, true);
+  document.addEventListener('pointermove', () => {
+    if (!tlMoving && Date.now() - lastDragOver > 400 && (document.body.classList.contains('drag-event') || document.body.classList.contains('drag-task'))) endItemDrag();
+  });
 
   /* 할 일 */
   function renderTasks(el) {

@@ -825,3 +825,18 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
   #btn-mobile { display: inline-flex; color: var(--accent); font-weight: 700; }
   #btn-layout { display: none; }
 }
+
+/* 타임라인 일정 끌기: 화면 끝과 끝까지 */
+body.tl-moving, body.tl-moving * { user-select: none; cursor: grabbing !important; }
+.tl-ev.drag-src { opacity: .3; }
+.tl-float { position: fixed !important; z-index: 1000; pointer-events: none; margin: 0; box-shadow: 0 8px 24px rgba(16, 24, 40, .28); opacity: .96; transition: none; }
+.tl-float.free { height: auto !important; min-height: 30px; }
+.tl-float.free .pc { display: none; }
+.tl-float.to-remove { opacity: .5; }
+.tl-edge {
+  position: fixed; z-index: 999; width: 30px; display: flex; align-items: center; justify-content: center; pointer-events: none;
+  writing-mode: vertical-rl; font-size: 12px; font-weight: 700; color: var(--accent); border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent); border: 2px dashed color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.tl-edge.on { background: var(--accent); color: #fff; border-style: solid; }
+.nav-btn.dwell { background: var(--accent); color: #fff; }
