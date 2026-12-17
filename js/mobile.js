@@ -18,6 +18,8 @@
   // 일정 색: 추천 색 + 직접 고른 색(이 기기에 기억)
   const PALETTE = ['#4c6ef5', '#15aabf', '#2f9e44', '#f59f00', '#f76707', '#e03131', '#e64980', '#7048e8'];
   const MCOLORS_KEY = 'schedule.mcolors';
+  const HINT_KEY = 'schedule.mhint';
+  const MVIEW_KEY = 'schedule.mview';
   const LOOK_KEY = 'schedule.mlook'; // 꾸미기 (이 기기만)
   const BG_KEY = 'schedule.mbg'; // 배경 사진 (이 기기만)
   const MAI_KEY = 'schedule.mai'; // 고른 AI
@@ -75,7 +77,7 @@
     saveUndo();
     save();
     render();
-    if (label) toast(label, true);
+    if (label) toast(label, true, removed.length ? 8000 : 4000);
   }
   function undo() {
     const prev = undoStack.pop();
@@ -266,7 +268,8 @@
     } else title.textContent = ui.tab === 'tasks' ? '할 일' : '더보기';
     $('#m-today').hidden = !(ui.tab === 'day' || ui.tab === 'month') || (ui.date === today && ui.month === today.slice(0, 7));
     $('#m-quick').hidden = ui.tab === 'more';
-    $('#m-quick-in').placeholder = ui.tab === 'tasks' ? '할 일 추가 (예: 금요일까지 보고서 제출)' : '문장으로 추가 (예: 내일 3시 치과 @연세치과)';
+    $('#m-quick-in').placeholder = ui.tab === 'tasks' ? '할 일 (예: 금요일 보고서 제출)' : '예: 내일 3시 치과 @강남';
+    updateTrashBtn();
     $('#m-fab').hidden = ui.tab === 'more';
     $('#m-fab').setAttribute('aria-label', ui.tab === 'tasks' ? '새 할 일' : '새 일정');
     ({ day: renderDay, month: renderMonth, tasks: renderTasks, more: renderMore })[ui.tab]();
@@ -318,6 +321,8 @@
     const timed = evs.filter((e) => e.start && !isMulti(e));
     const hol = holidayOf(ds);
     const lunar = lunarOf(ds);
+    const tcount = state.tasks.filter((t) => t.date === ds && !t.done).length;
+    const hint = !localStorage.getItem(HINT_KEY) && evs.length;
 
     const width = Math.max(200, main.clientWidth - 64);
     const MIN_EV = 96;
@@ -347,8 +352,9 @@
           <button class="ws-nav" data-week="7" aria-label="다음 주">›</button>
         </div>
         ${hol || lunar ? `<div class="d-info">${hol ? `<span class="hol">${esc(hol)}</span>` : ''}${lunar ? `<span class="lunar">음력 ${lunar}</span>` : ''}</div>` : ''}
-        ${allday.length ? `<div class="d-allday">${allday.map((e) => `<button class="ad-chip" data-id="${e.id}" style="--c:${e.color || COLORS[0]}">${isMulti(e) && e.date < ds ? '← ' : ''}${esc(e.title)}${isMulti(e) && e.endDate > ds ? ' →' : ''}</button>`).join('')}</div>` : ''}
-        ${!evs.length ? `<p class="d-empty">비어 있어요. 위에 쓰거나 빈 시간을 누르세요${!state.events.length && !state.tasks.length ? '<br><button class="link" data-goto-more>PC 일정 가져오기 ›</button>' : ''}</p>` : ''}
+        ${allday.length || tcount ? `<div class="d-allday">${allday.map((e) => `<button class="ad-chip" data-id="${e.id}" style="--c:${e.color || COLORS[0]}">${isMulti(e) && e.date < ds ? '← ' : ''}${esc(e.title)}${isMulti(e) && e.endDate > ds ? ' →' : ''}</button>`).join('')}${tcount ? `<button class="task-chip" data-goto-tasks>☑ 할 일 ${tcount}</button>` : ''}</div>` : ''}
+        ${hint ? '<div class="coach">👆 일정을 <b>꾹 눌러 끌면</b> 시간을 옮겨요. 위 칸에 놓으면 시간만 빠지고, ✕에 놓으면 삭제돼요 <button data-coach-ok>알겠어요</button></div>' : ''}
+        ${!evs.length ? `<p class="d-empty">위 칸에 <b>"내일 3시 치과"</b>처럼 쓰면 바로 들어가요. 아래 빈 시간을 눌러도 돼요${!state.events.length && !state.tasks.length ? '<br><button class="link" data-goto-more>PC 일정 가져오기 ›</button>' : ''}</p>` : ''}
       </div>
       <div class="d-grid" style="height:${24 * HOUR}px">${hours}<div class="d-cols">${blocks}${nowLine}</div></div>`;
 
@@ -359,6 +365,10 @@
       main.scrollTop = $('.d-grid', main).offsetTop + startH * HOUR - $('.d-head', main).offsetHeight - 4;
     }
 
+    const gt = $('[data-goto-tasks]', main);
+    if (gt) gt.onclick = () => { ui.tab = 'tasks'; localStorage.setItem(TAB_KEY, 'tasks'); render(); };
+    const co = $('[data-coach-ok]', main);
+    if (co) co.onclick = () => { localStorage.setItem(HINT_KEY, '1'); render(); };
     const gm = $('[data-goto-more]', main);
     if (gm) gm.onclick = () => { ui.tab = 'more'; localStorage.setItem(TAB_KEY, 'more'); render(); };
     for (const b of $$('.ws-day', main)) b.onclick = () => { setDate(b.dataset.date); render(); };
@@ -462,8 +472,9 @@
       const tcount = state.tasks.filter((t) => t.date === ds && !t.done).length;
       const cls = ['mo-cell', d.getMonth() !== m - 1 ? 'other' : '', ds === today ? 'today' : '', ds === ui.date ? 'on' : '',
         d.getDay() === 0 || hol ? 'sun' : d.getDay() === 6 ? 'sat' : ''].join(' ');
-      const dots = evs.slice(0, 4).map((e) => `<i style="--c:${e.color || COLORS[0]}"></i>`).join('') + (evs.length > 4 ? '<em>+</em>' : '') + (tcount ? '<i class="t"></i>' : '');
-      cells += `<button class="${cls}" data-date="${ds}"><b>${d.getDate()}</b><span class="dots">${dots}</span></button>`;
+      const bars = evs.slice(0, 2).map((e) => `<i style="--c:${e.color || COLORS[0]}">${esc(e.title)}</i>`).join('');
+      const more = (evs.length > 2 ? `<em>+${evs.length - 2}</em>` : '') + (tcount ? '<i class="t" title="할 일"></i>' : '');
+      cells += `<button class="${cls}" data-date="${ds}"><b>${d.getDate()}</b><span class="bars">${bars}</span>${more ? `<span class="dots">${more}</span>` : ''}</button>`;
     }
     const heads = [0, 1, 2, 3, 4, 5, 6].map((k) => (k + ws) % 7).map((w) => `<span class="${w === 0 ? 'sun' : w === 6 ? 'sat' : ''}">${WD_NAMES[w]}</span>`).join('');
 
@@ -481,9 +492,13 @@
       </div>`).join('');
     const counts = [evs.length ? `일정 ${evs.length}` : '', tasks.length ? `할 일 ${tasks.length}` : ''].filter(Boolean).join(' · ');
 
+    const mview = localStorage.getItem(MVIEW_KEY) === 'list' ? 'list' : 'grid';
+    const navBar = `<div class="mo-bar"><div class="mo-nav"><button data-mon="-1" aria-label="이전 달">‹</button><span>${m}월</span><button data-mon="1" aria-label="다음 달">›</button></div>
+      <div class="seg view-seg"><button type="button" data-mview="grid" class="${mview === 'grid' ? 'on' : ''}">달력</button><button type="button" data-mview="list" class="${mview === 'list' ? 'on' : ''}">목록</button></div></div>`;
+    if (mview === 'list') { renderMonthList(y, m, navBar); return; }
     main.innerHTML = `
       <div class="mo">
-        <div class="mo-nav"><button data-mon="-1" aria-label="이전 달">‹</button><span>${m}월</span><button data-mon="1" aria-label="다음 달">›</button></div>
+        ${navBar}
         <div class="mo-week">${heads}</div>
         <div class="mo-grid">${cells}</div>
       </div>
@@ -514,9 +529,9 @@
         if (ag.getBoundingClientRect().top > mr.bottom - 160) main.scrollTo({ top: ag.offsetTop - 120, behavior: 'smooth' });
       }
     };
-    for (const b of $$('[data-mon]', main)) b.onclick = () => shiftMonth(+b.dataset.mon);
+    bindMonthBar();
     $('[data-open-day]', main).onclick = () => { ui.tab = 'day'; localStorage.setItem(TAB_KEY, 'day'); ui.scrolledFor = null; render(); };
-    for (const b of $$('[data-add-day]', main)) b.onclick = () => openFabMenu(ds);
+    for (const b of $$('[data-add-day]', main)) b.onclick = () => openAdd(ds);
     for (const r of $$('[data-ev]', main)) {
       const inst = evs.find((x) => x.id === r.dataset.ev);
       r.onclick = () => { if (suppressClick) return; if (inst) openEventSheet(inst); };
@@ -532,6 +547,33 @@
       $('.chk', r).onclick = () => { const t = findTask(state, r.dataset.task); if (t) toggleTask(t.id, !t.done); };
       $('.ag-title', r).onclick = () => { const t = findTask(state, r.dataset.task); if (t) openTaskSheet(t); };
     }
+  }
+  function bindMonthBar() {
+    for (const b of $$('[data-mon]', main)) b.onclick = () => shiftMonth(+b.dataset.mon);
+    for (const b of $$('[data-mview]', main)) b.onclick = () => { localStorage.setItem(MVIEW_KEY, b.dataset.mview); main.scrollTop = 0; render(); };
+  }
+  // 달력 탭 "목록" 보기: 이 달에 뭔가 있는 날만 날짜별로
+  function renderMonthList(y, m, navBar) {
+    const last = new Date(y, m, 0).getDate();
+    const today = todayStr();
+    let html = '';
+    for (let d = 1; d <= last; d++) {
+      const ds = `${y}-${pad(m)}-${pad(d)}`;
+      const evs = eventsOn(ds);
+      const tasks = state.tasks.filter((t) => t.date === ds && !t.done);
+      if (!evs.length && !tasks.length) continue;
+      const rel = relKo(ds);
+      html += `<div class="ml-day ${ds === today ? 'today' : ''} ${ds < today ? 'past' : ''}"><button class="ml-date" data-day="${ds}">${esc(formatDateKo(ds))}${rel ? ` <span class="rel">${rel}</span>` : ''}<span class="go">시간표 ›</span></button>
+        ${evs.map((e) => `<button class="ml-row" data-ev="${e.id}" data-ds="${ds}" style="--c:${e.color || COLORS[0]}"><span class="t">${isMulti(e) ? '며칠 동안' : e.start ? esc(e.start) : '하루 종일'}</span><b>${esc(e.title)}</b>${e.location ? `<small>📍 ${esc(e.location)}</small>` : ''}</button>`).join('')}
+        ${tasks.map((t) => `<button class="ml-row task" data-tk="${t.id}"><span class="t">할 일</span><b>${esc(t.title)}</b></button>`).join('')}</div>`;
+    }
+    main.innerHTML = `<div class="mo">${navBar}</div><section class="ml">${html || '<p class="ag-empty">이 달은 비어 있어요</p>'}</section>`;
+    bindMonthBar();
+    for (const b of $$('[data-day]', main)) b.onclick = () => { setDate(b.dataset.day); ui.tab = 'day'; localStorage.setItem(TAB_KEY, 'day'); ui.scrolledFor = null; render(); };
+    for (const b of $$('.ml-row[data-ev]', main)) b.onclick = () => { const inst = eventsOn(b.dataset.ds).find((x) => x.id === b.dataset.ev); if (inst) openEventSheet(inst); };
+    for (const b of $$('.ml-row[data-tk]', main)) b.onclick = () => { const t = findTask(state, b.dataset.tk); if (t) openTaskSheet(t); };
+    const t0 = $('.ml-day.today', main) || $$('.ml-day:not(.past)', main)[0];
+    if (t0 && !ui.listScrolled) { ui.listScrolled = true; main.scrollTop = t0.offsetTop - 70; }
   }
   /* ───────── 날짜 고르기 (위쪽 날짜를 누르면) ───────── */
   // onPick 없으면 하루 화면을 그 날짜로. opts.none: "날짜 없음" 버튼, opts.title: 위 안내
@@ -921,6 +963,17 @@
   });
 
   /* ───────── 최근 삭제한 것 (30분) ───────── */
+  // 30분 안에 지운 것이 있으면 위쪽에 🗑 N 버튼 (누르면 골라서 되살리기)
+  const recentTrash = () => state.trash.filter((t) => t.item && (t.at || 0) >= Date.now() - 30 * 60 * 1000);
+  function updateTrashBtn() {
+    const b = $('#m-trash');
+    if (!b) return;
+    const n = recentTrash().length;
+    b.hidden = !n || ui.tab === 'more';
+    b.textContent = `🗑 ${n}`;
+    b.setAttribute('aria-label', `최근 30분 안에 지운 것 ${n}개 되살리기`);
+  }
+  setInterval(updateTrashBtn, 60 * 1000);
   function openRecentDeleted() {
     const since = Date.now() - 30 * 60 * 1000;
     const list = state.trash.filter((t) => t.item && (t.at || 0) >= since);
@@ -955,21 +1008,33 @@
     });
   }
 
-  /* ───────── + 버튼: 일정 / 할 일 / AI ───────── */
-  function openFabMenu(date = ui.date) {
-    const isTasks = ui.tab === 'tasks';
-    const items = [
-      ['event', '🗓️', '일정 추가', `${isTasks ? '' : `${shortDate(date)} · `}시간·장소 정하기`],
-      ['task', '☑️', '할 일 추가', '날짜가 없어도 돼요'],
-      ['ai', '✨', 'AI에게 부탁하기', `${aiName()}로 일정 짜기·추천 받기`],
-    ];
-    if (isTasks) items.unshift(items.splice(1, 1)[0]);
-    openSheet(`<h2>무엇을 추가할까요?</h2>
-      <div class="add-menu">${items.map(([k, ic, t, d]) => `<button class="am ${k}" data-add="${k}"><i aria-hidden="true">${ic}</i><span><b>${t}</b><small>${esc(d)}</small></span></button>`).join('')}</div>`, (m) => {
-      $('[data-add="event"]', m).onclick = () => openEventSheet({ date, start: null }, true);
-      $('[data-add="task"]', m).onclick = () => openTaskSheet({ date: isTasks ? null : date }, true);
-      $('[data-add="ai"]', m).onclick = () => openAiSheet(date);
-    });
+  /* ───────── + 버튼: 바로 새 일정 창 (맨 위 칩으로 일정 / 할 일 / AI 바꾸기) ───────── */
+  function openAdd(date = ui.date) {
+    if (ui.tab === 'tasks') openTaskSheet({ date: null }, true);
+    else openEventSheet({ date, start: null }, true);
+  }
+  const kindSeg = (kind) => `<div class="seg kind-seg">${[['event', '🗓️ 일정'], ['task', '☑️ 할 일'], ['ai', '✨ AI에게']]
+    .map(([k, l]) => `<button type="button" data-kind="${k}" class="${k === kind ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  // 제목 없이 저장하려 하면: 저장하지 않고 제목 칸을 알려 줌
+  function needTitle(input) {
+    let p = input.parentNode.querySelector('.need-title');
+    if (!p) { p = document.createElement('p'); p.className = 'need-title'; p.textContent = '제목을 써 주세요'; input.after(p); }
+    input.addEventListener('input', () => { if (input.value.trim() && p.isConnected) p.remove(); input.classList.remove('shake'); }, { once: true });
+    input.classList.remove('shake');
+    void input.offsetWidth;
+    input.classList.add('shake');
+    input.focus();
+  }
+  // 쓰던 제목(부탁)은 바꾼 창으로 그대로 옮김
+  function bindKind(m, getDate, getText) {
+    for (const b of $$('[data-kind]', m)) b.onclick = () => {
+      if (b.classList.contains('on')) return;
+      const text = (getText() || '').trim();
+      const date = getDate() || ui.date;
+      if (b.dataset.kind === 'event') openEventSheet({ date, start: null, title: text }, true);
+      else if (b.dataset.kind === 'task') openTaskSheet({ date: ui.tab === 'tasks' ? null : date, title: text }, true);
+      else openAiSheet(date, text);
+    };
   }
 
   /* ───────── AI에게 부탁하기 ───────── */
@@ -1055,20 +1120,25 @@ ${ask}
     if (msg.stop_reason === 'refusal') throw new Error('AI가 이 부탁에는 답하지 않았습니다');
     return msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
   }
-  function openAiSheet(date = ui.date) {
+  function openAiSheet(date = ui.date, ask0 = '') {
     const pending = loadPending();
     let app = currentAi();
-    openSheet(`<h2>✨ AI에게 부탁하기</h2>
-      <textarea name="ask" rows="3" placeholder="무엇을 도와드릴까요? 예: 다음 주 평일 저녁에 운동 3번 넣어줘">${esc(pending ? pending.ask : '')}</textarea>
+    // AI 앱에 다녀온 경우: 답 넣기가 맨 위, 질문 부분은 접어 둠
+    const back = !!(pending && app !== 'direct' && !ask0);
+    const step1 = `<textarea name="ask" rows="3" placeholder="무엇을 도와드릴까요? 예: 다음 주 평일 저녁에 운동 3번 넣어줘">${esc(ask0 || (pending ? pending.ask : ''))}</textarea>
       <div class="ai-ex">${AI_EXAMPLES.map((x) => `<button type="button" data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div>
       <div><span class="lbl">어떤 AI에게 물어볼까요?</span><div class="ai-tiles small">${aiTiles(app)}</div></div>
-      <button class="btn primary wide" data-act="ask"></button>
-      <div class="ai-step2" ${pending && app !== 'direct' ? '' : 'hidden'}>
-        <p class="muted"><b>②</b> AI가 답하면 <b>답 전체를 복사</b>해서 아래에 붙여넣으세요. 일정으로 바꿔 드려요.</p>
-        <textarea name="answer" rows="4" placeholder="AI 답을 여기에 붙여넣기"></textarea>
-        <div class="btns"><button type="button" class="btn" data-act="clip">📋 복사한 답 붙여넣기</button></div>
-      </div>
-      <div class="ai-result"></div>`, (m) => {
+      <button class="btn primary wide" data-act="ask"></button>`;
+    const step2 = `<div class="ai-step2" ${back ? '' : 'hidden'}>
+        ${back ? `<button type="button" class="btn primary wide big-clip" data-act="clip">📋 ${esc(aiName(pending.app))}에서 복사한 답 넣기</button>
+          <p class="muted">답 전체를 복사해 왔다면 위 버튼 한 번이면 돼요. 안 되면 아래 칸을 길게 눌러 붙여넣기.</p>`
+        : '<p class="muted"><b>②</b> AI가 답하면 <b>답 전체를 복사</b>해서 아래에 붙여넣으세요. 일정으로 바꿔 드려요.</p>'}
+        <textarea name="answer" rows="${back ? 2 : 4}" placeholder="AI 답을 여기에 붙여넣기"></textarea>
+        ${back ? '' : '<div class="btns"><button type="button" class="btn" data-act="clip">📋 복사한 답 붙여넣기</button></div>'}
+      </div>`;
+    openSheet(`${kindSeg('ai')}
+      ${back ? `${step2}<div class="ai-result"></div><details class="adv"><summary>다시 물어보기</summary>${step1}</details>` : `${step1}${step2}<div class="ai-result"></div>`}`, (m) => {
+      bindKind(m, () => date, () => f('ask').value);
       const f = (n) => $(`[name="${n}"]`, m);
       const askBtn = $('[data-act="ask"]', m);
       const label = () => { askBtn.textContent = app === 'direct' ? '⚡ 바로 물어보기' : `① ${aiName(app)} 열어서 물어보기`; };
@@ -1207,8 +1277,8 @@ ${ask}
     const multi = isMulti(ev);
     const color = ev.color || COLORS[0];
     openSheet(`
-      <h2>${isNew ? '새 일정' : '일정'}</h2>
-      <input class="big" name="title" placeholder="${isNew ? '제목 (문장도 됨: 오후 3시 치과 @강남)' : '제목'}" value="${esc(ev.title || '')}">
+      ${isNew ? kindSeg('event') : '<h2>일정</h2>'}
+      <input class="big" name="title" placeholder="${isNew ? '제목 (예: 오후 3시 치과 @강남)' : '제목'}" value="${esc(ev.title || '')}">
       ${isNew ? '<p class="t-parsed" hidden></p>' : ''}
       <div class="seg mode-seg">${MODES.map(([k, l]) => `<button type="button" data-mode="${k}">${l}</button>`).join('')}</div>
       <div class="f-row"><label><span class="date-lbl">날짜</span> <input type="date" name="date" value="${ev.date || ui.date}"></label>
@@ -1281,9 +1351,17 @@ ${ask}
         if (note) { note.textContent = `문장에서 채움: ${got.join(' · ')}`; note.hidden = false; }
       };
       if (isNew) f('title').addEventListener('change', applyTitle);
+      if (isNew && ev.title) applyTitle();
+      if (isNew) bindKind(m, () => f('date').value, () => f('title').value);
+      // 제목이 비면 저장 못 함 ("(제목 없음)" 일정이 생기지 않게)
+      const saveBtn = $('[data-act="save"]', m);
+      const syncSave = () => { saveBtn.classList.toggle('off', !f('title').value.trim()); };
+      f('title').addEventListener('input', syncSave);
+      syncSave();
       $('[data-act="save"]', m).onclick = () => {
         applyTitle();
-        const title = f('title').value.trim() || '(제목 없음)';
+        if (!f('title').value.trim()) { needTitle(f('title')); return; }
+        const title = f('title').value.trim();
         const date = f('date').value || ui.date;
         const ad = mode === 'allday' || (mode === 'multi' && !f('multiTime').checked);
         let start = ad ? null : f('start').value || '09:00';
@@ -1320,7 +1398,7 @@ ${ask}
     const subs = JSON.parse(JSON.stringify(t.subs || []));
     const rkey = repeatKeyOf(t.repeat);
     openSheet(`
-      <h2>${isNew ? '새 할 일' : '할 일'}</h2>
+      ${isNew ? kindSeg('task') : '<h2>할 일</h2>'}
       <input class="big" name="title" placeholder="할 일" value="${esc(t.title || '')}">
       <div class="f-row"><label>날짜 <input type="date" name="date" value="${t.date || ''}"></label>
         <label>반복 <select name="repeat">${repeatOptions(t.repeat, t.date || todayStr()).split('<option value="lunar"')[0]}</select></label></div>
@@ -1334,6 +1412,11 @@ ${ask}
         <button class="btn primary" data-act="save">저장</button>
       </div>`, (m) => {
       const f = (n) => $(`[name="${n}"]`, m);
+      if (isNew) bindKind(m, () => f('date').value, () => f('title').value);
+      const saveT = $('[data-act="save"]', m);
+      const syncT = () => { saveT.classList.toggle('off', !f('title').value.trim()); };
+      f('title').addEventListener('input', syncT);
+      syncT();
       const drawSubs = () => {
         $('.subs', m).innerHTML = subs.map((x, i) => `<div class="sub ${x.done ? 'done' : ''}" data-i="${i}"><button class="chk">${x.done ? '✓' : ''}</button><input value="${esc(x.title)}"><button class="x" aria-label="지우기">×</button></div>`).join('');
         for (const r of $$('.sub', m)) {
@@ -1350,7 +1433,8 @@ ${ask}
       if (isNew) { const ti = f('title'); setTimeout(() => { if (sheetOpen && ti.isConnected) ti.focus(); }, 200); }
       $('[data-act="save"]', m).onclick = () => {
         addSub();
-        const title = f('title').value.trim() || '(제목 없음)';
+        if (!f('title').value.trim()) { needTitle(f('title')); return; }
+        const title = f('title').value.trim();
         let date = f('date').value || null;
         const key = f('repeat').value;
         if (key !== 'none' && !date) date = todayStr();
@@ -1378,11 +1462,13 @@ ${ask}
     const v = quickIn.value.trim();
     if (!v) { box.hidden = true; return; }
     const r = parseText(v);
+    const has = (part) => (r.spans || []).some((x) => x.part === part);
+    const ign = (part) => (has(part) ? `<button type="button" class="qp-x" data-ign="${part}" aria-label="이 말은 날짜·시간으로 읽지 않기">×</button>` : '');
     const chips = [`<span class="qp ${r.type}">${r.type === 'task' ? '할 일' : '일정'}</span>`];
-    if (r.date) chips.push(`<span>${esc(r.endDate ? `${shortDate(r.date)}~${shortDate(r.endDate)}` : `${shortDate(r.date)} ${relKo(r.date)}`)}</span>`);
-    if (r.type === 'event') chips.push(`<span>${r.start ? `${r.start}–${r.end}` : '하루 종일'}</span>`);
-    if (r.location) chips.push(`<span>@${esc(r.location)}</span>`);
-    if (r.repeat) chips.push(`<span>↻ ${esc(K.repeatLabel(r.repeat, r.date || todayStr()))}</span>`);
+    if (r.date) chips.push(`<span class="qpc">${esc(r.endDate ? `${shortDate(r.date)}~${shortDate(r.endDate)}` : `${shortDate(r.date)} ${relKo(r.date)}`)}${ign('date')}</span>`);
+    if (r.type === 'event') chips.push(`<span class="qpc">${r.start ? `${r.start}–${r.end}` : '하루 종일'}${r.start ? ign('time') : ''}</span>`);
+    if (r.location) chips.push(`<span class="qpc">@${esc(r.location)}${ign('location')}</span>`);
+    if (r.repeat) chips.push(`<span class="qpc">↻ ${esc(K.repeatLabel(r.repeat, r.date || todayStr()))}${ign('repeat')}</span>`);
     chips.push(`<b>${esc(r.title || v)}</b>`);
     // "@" 뒤를 쓰는 중이면 전에 갔던 장소 추천
     const at = v.match(/@([^@]*)$/);
@@ -1394,6 +1480,22 @@ ${ask}
     box.innerHTML = chips.join('');
     box.hidden = false;
     box.classList.toggle('draggable', ui.tab !== 'tasks');
+    // 잘못 읽은 말: 따옴표로 감싸 제목에 그대로 남김 (예: "3시 기상" 챌린지)
+    for (const b of $$('[data-ign]', box)) {
+      b.onpointerdown = (e) => e.stopPropagation();
+      b.onclick = (e) => {
+        e.stopPropagation();
+        let val = quickIn.value;
+        for (const sp of r.spans.filter((x) => x.part === b.dataset.ign)) {
+          const i = val.indexOf(sp.raw);
+          if (i >= 0) val = `${val.slice(0, i)}"${sp.raw.replace(/^@\s*/, '')}"${val.slice(i + sp.raw.length)}`;
+        }
+        if (val === quickIn.value) { toast('그 부분을 찾지 못했어요. 직접 따옴표로 감싸 주세요'); return; }
+        quickIn.value = val;
+        updateQuickPreview();
+        toast('그 말은 제목으로 남겨 둘게요');
+      };
+    }
     for (const b of $$('[data-qplace]', box)) {
       b.onpointerdown = (e) => e.stopPropagation(); // 장소 누르기는 끌기가 아님
       b.onclick = (e) => {
@@ -1520,6 +1622,7 @@ ${ask}
     x.classList.add('show');
     if (opts.el) opts.el.classList.add('lifted');
     document.body.classList.add('m-dragging');
+    if (opts.el && !localStorage.getItem(HINT_KEY)) { localStorage.setItem(HINT_KEY, '1'); const c = $('.coach'); if (c) c.remove(); }
     const head = $('.d-head');
     if (opts.onUnset && head) {
       const z = document.createElement('div');
@@ -1558,6 +1661,8 @@ ${ask}
   function moveDrag(x, y) {
     drag.x = x; drag.y = y;
     drag.ghost.style.transform = `translate(${x}px, ${y}px)`;
+    const topEl = $('.d-head') || $('.mo');
+    drag.ghost.classList.toggle('below', !!topEl && y < topEl.getBoundingClientRect().bottom + 70);
     const t = dropTargetAt(x, y);
     drag.target = t;
     for (const d of $$('.drop-on')) d.classList.remove('drop-on');
@@ -1714,14 +1819,14 @@ ${ask}
 
   /* ───────── 알림 메시지 ───────── */
   let toastTimer;
-  function toast(msg, withUndo) {
+  function toast(msg, withUndo, ms = 4000) {
     const el = $('#m-toast');
     el.innerHTML = `<span>${esc(msg)}</span>${withUndo ? '<button>되돌리기</button>' : ''}`;
     el.hidden = false;
     const b = $('button', el);
     if (b) b.onclick = () => { el.hidden = true; undo(); };
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.hidden = true; }, 4000);
+    toastTimer = setTimeout(() => { el.hidden = true; }, ms);
   }
 
   /* ───────── 동기화 (PC 화면과 같은 저장소·설정) ───────── */
@@ -1799,7 +1904,8 @@ ${ask}
     if (ui.tab === 'day') openDatePicker();
     else if (ui.tab === 'month') openMonthPicker();
   };
-  $('#m-fab').onclick = () => openFabMenu(ui.date);
+  $('#m-fab').onclick = () => openAdd(ui.date);
+  $('#m-trash').onclick = () => openRecentDeleted();
   // 하루 화면: 좌우로 밀면 전날/다음날, 달력: 이전/다음 달
   let touch = null;
   main.addEventListener('touchstart', (e) => { if (e.target.closest('.d-week, .ag-row, .drop-file, input, textarea')) { touch = null; return; } const t = e.touches[0]; touch = { x: t.clientX, y: t.clientY, at: Date.now() }; }, { passive: true });

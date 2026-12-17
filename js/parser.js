@@ -101,11 +101,16 @@
     const defaultMinutes = opts.defaultMinutes || 60;
     smallPm = opts.smallHourPm !== false;
 
-    let text = ' ' + String(input || '').replace(/\s+/g, ' ').trim() + ' ';
+    // 따옴표 안의 말은 날짜·시간으로 읽지 않고 그대로 둠 (예: "3시 기상" 처럼 제목에 숫자를 남길 때)
+    const quoted = [];
+    let text = ' ' + String(input || '').replace(/\s+/g, ' ').trim()
+      .replace(/["“”'‘’]([^"“”'‘’]+)["“”'‘’]/g, (m, inner) => { quoted.push(inner); return '\u0001' + String.fromCharCode(0xE000 + quoted.length - 1) + '\u0001'; }) + ' ';
+    const unquote = (str) => str.replace(/\u0001([\uE000-\uF8FF])\u0001/g, (m, c) => quoted[c.charCodeAt(0) - 0xE000]);
     const out = {
       type: null, title: '', date: null, start: null, end: null,
-      location: '', hasDate: false, hasTime: false, forcedType: false, repeat: null, endDate: null,
+      location: '', hasDate: false, hasTime: false, forcedType: false, repeat: null, endDate: null, spans: [],
     };
+    let part = 'type';
     const K = opts.korean || (typeof self !== 'undefined' && self.Korean) || null;
 
     const take = (re, fn) => {
@@ -113,6 +118,7 @@
       if (!m) return false;
       if (fn(m) === false) return false;
       text = text.slice(0, m.index) + ' ' + text.slice(m.index + m[0].length);
+      if (m[0].trim()) out.spans.push({ part, raw: unquote(m[0].trim()) });
       return true;
     };
 
@@ -121,6 +127,7 @@
     if (!out.type) take(/^\s*일정\s*[:：]\s*/, () => { out.type = 'event'; out.forcedType = true; });
 
     // 1) 반복
+    part = 'repeat';
     const WDS = '[월화수목금토일]';
     const daysOf = (str) => Array.from(new Set(str.replace(/[^월화수목금토일]/g, '').split('').map((c) => WD[c]))).sort();
     let repeat = null, lunarFlag = false, monthlyDay = null;
@@ -153,6 +160,7 @@
     take(/(?:매\s*년|해마다)/, () => { repeat = { freq: lunarFlag ? 'lunar' : 'yearly', interval: 1 }; });
 
     // 2) 날짜
+    part = 'date';
     let date = null, monthDay = null, endDate = null, nights = null;
     // "2박 3일" (먼저 빼 두어야 "3일"이 날짜로 읽히지 않음)
     take(/(?<!\d)(\d{1,2})\s*박(?:\s*(\d{1,2})\s*일)?/, (m) => { nights = +m[1]; });
@@ -231,6 +239,12 @@
       [/([월화수목금토일])요일/, (m) => {
         date = addDays(today, (WD[m[1]] - today.getDay() + 7) % 7);
       }],
+      [/(?<!\d)(\d{1,3})\s*(일|주|달|개월)\s*전(?:에)?(?=\s|$)/, (m) => {
+        const n = -m[1];
+        if (m[2] === '일') date = addDays(today, n);
+        else if (m[2] === '주') date = addDays(today, n * 7);
+        else date = new Date(today.getFullYear(), today.getMonth() + n, today.getDate());
+      }],
       [/(?<!\d)(\d{1,3})\s*(일|주|달|개월)\s*(?:후|뒤)(?:에)?/, (m) => {
         const n = +m[1];
         if (m[2] === '일') date = addDays(today, n);
@@ -243,7 +257,7 @@
         if (d.getDate() !== +m[2]) return false;
         date = d;
       }],
-      [/(?<![\d월])(\d{1,2})\s*일(?!\s*(?:후|뒤|간|동안|째))(?![가-힣]*요일)/, (m) => {
+      [/(?<![\d월])(\d{1,2})\s*일(?!\s*(?:후|뒤|전|간|동안|째))(?![가-힣]*요일)/, (m) => {
         const day = +m[1];
         let d = new Date(today.getFullYear(), today.getMonth(), day);
         if (d < today) d = new Date(today.getFullYear(), today.getMonth() + 1, day);
@@ -297,6 +311,7 @@
     if (date && endDate && endDate > date) out.endDate = ymd(endDate);
 
     // 2) 시간
+    part = 'time';
     let startMin = preStart, endMin = preEnd;
     if (startMin == null) take(RANGE_RE, (m) => {
       const s = hourMin(m[1], m[2], m[3], m[4], m[5]);
@@ -342,7 +357,12 @@
     }
 
     // 4) 장소
-    take(/@\s*([^\s@]+)/, (m) => { out.location = m[1]; }) ||
+    part = 'location';
+    take(/@\s*([^@]+?)\s*$/, (m) => {
+      const loc = unquote(m[1]).replace(/\s*에서$/, '').trim();
+      if (!loc) return false;
+      out.location = loc;
+    }) ||
     take(/(?:^|\s)([^\s]+?)에서(?=\s|$)/, (m) => { out.location = m[1]; });
 
     // 5) 제목 정리
@@ -351,6 +371,7 @@
       .filter((t) => t && !STOP.has(t))
       .join(' ')
       .replace(/^[,\-~·\s]+|[,\-~·\s]+$/g, '');
+    out.title = unquote(out.title);
 
     if (!out.type) out.type = out.hasTime || out.hasDate || out.repeat ? 'event' : 'task';
     if (out.type === 'event' && !out.date) out.date = baseDate;
