@@ -16,7 +16,7 @@
   const HOUR = 56; // 타임라인 한 시간 높이(px)
   const COLORS = ['#4c6ef5', '#2f9e44', '#f08c00', '#e03131', '#7048e8', '#0c8599', '#868e96'];
   // 일정 색: 추천 색 + 직접 고른 색(이 기기에 기억)
-  const PALETTE = ['#4c6ef5', '#15aabf', '#2f9e44', '#82c91e', '#f59f00', '#f76707', '#e03131', '#e64980', '#7048e8', '#868e96'];
+  const PALETTE = ['#4c6ef5', '#15aabf', '#2f9e44', '#f59f00', '#f76707', '#e03131', '#e64980', '#7048e8'];
   const MCOLORS_KEY = 'schedule.mcolors';
   const LOOK_KEY = 'schedule.mlook'; // 꾸미기 (이 기기만)
   const BG_KEY = 'schedule.mbg'; // 배경 사진 (이 기기만)
@@ -316,7 +316,6 @@
     const evs = eventsOn(ds);
     const allday = evs.filter((e) => !e.start || isMulti(e));
     const timed = evs.filter((e) => e.start && !isMulti(e));
-    const tasks = state.tasks.filter((t) => t.date === ds).sort((a, b) => a.done - b.done);
     const hol = holidayOf(ds);
     const lunar = lunarOf(ds);
 
@@ -349,8 +348,7 @@
         </div>
         ${hol || lunar ? `<div class="d-info">${hol ? `<span class="hol">${esc(hol)}</span>` : ''}${lunar ? `<span class="lunar">음력 ${lunar}</span>` : ''}</div>` : ''}
         ${allday.length ? `<div class="d-allday">${allday.map((e) => `<button class="ad-chip" data-id="${e.id}" style="--c:${e.color || COLORS[0]}">${isMulti(e) && e.date < ds ? '← ' : ''}${esc(e.title)}${isMulti(e) && e.endDate > ds ? ' →' : ''}</button>`).join('')}</div>` : ''}
-        ${tasks.length ? `<div class="d-tasks">${tasks.map((t) => `<div class="d-task ${t.done ? 'done' : ''}" data-id="${t.id}"><button class="chk" aria-label="완료">${t.done ? '✓' : ''}</button><span>${esc(t.title)}</span></div>`).join('')}</div>` : ''}
-        ${!evs.length && !tasks.length ? `<p class="d-empty">일정이 없습니다. 위에 문장으로 쓰거나, 시간을 누르거나, + 를 눌러 추가하세요.${!state.events.length && !state.tasks.length ? '<br><button class="link" data-goto-more>PC 일정 가져오기 (동기화) ›</button>' : ''}</p>` : ''}
+        ${!evs.length ? `<p class="d-empty">비어 있어요. 위에 쓰거나 빈 시간을 누르세요${!state.events.length && !state.tasks.length ? '<br><button class="link" data-goto-more>PC 일정 가져오기 ›</button>' : ''}</p>` : ''}
       </div>
       <div class="d-grid" style="height:${24 * HOUR}px">${hours}<div class="d-cols">${blocks}${nowLine}</div></div>`;
 
@@ -375,25 +373,13 @@
         const timedEv = inst.start && !isMulti(inst);
         return {
           title: inst.title, color: inst.color, el: b,
-          dur: timedEv ? Math.max(toMin(inst.end || inst.start) - toMin(inst.start), SNAP) : 60,
+          dur: durOf(inst),
           grab: timedEv ? (e.clientY - r.top) / HOUR * 60 : 0,
           onDrop: (t) => moveEventTo(inst, t),
-          onInput: () => backToInput(inst),
+          onUnset: timedEv ? () => unsetTime(inst) : null,
           cancelLabel: inst.repeat ? '놓으면 이 날만 삭제' : '놓으면 삭제',
           onCancel: () => deleteEventQuick(inst),
         };
-      });
-    }
-    for (const row of $$('.d-task', main)) {
-      $('.chk', row).onclick = () => { const t = findTask(state, row.dataset.id); if (t) toggleTask(t.id, !t.done); };
-      $('span', row).onclick = () => { if (suppressClick) return; const t = findTask(state, row.dataset.id); if (t) openTaskSheet(t); };
-      // 꾹 눌러 시간표에 놓으면 일정이 됨
-      pressDrag($('span', row), () => {
-        const t = findTask(state, row.dataset.id);
-        return t && !t.done ? {
-          title: t.title, color: '#2f9e44', dur: 60, grab: 0, el: row, onDrop: (tg) => taskToEvent(t, tg),
-          cancelLabel: '놓으면 할 일 삭제', onCancel: () => mutate(`할 일 "${t.title}" 삭제`, (s) => { s.tasks = s.tasks.filter((x) => x.id !== t.id); }),
-        } : null;
       });
     }
     // 빈 시간 누르면 그 시간에 새 일정
@@ -511,7 +497,6 @@
           <button class="ag-btn primary" data-add-day>+ 이 날에 추가</button>
         </div>
         ${rows || '<button class="ag-empty" data-add-day>이 날은 비어 있어요. 눌러서 일정을 넣어 보세요</button>'}
-        ${rows ? '<p class="ag-hint">꾹 눌러 위 달력의 다른 날짜로 끌면 옮겨져요</p>' : ''}
       </section>`;
 
     for (const b of $$('.mo-cell', main)) b.onclick = () => {
@@ -755,8 +740,8 @@
       </section>
       <section class="mo-card look">
         <h3>🎨 꾸미기 (나만의 앱)</h3>
-        <div class="look-presets">${LOOKS.map(([k, n, c, b]) => `<button type="button" class="lp ${look.preset === k && !look.accent ? 'on' : ''}" data-look="${k}" style="--c:${c};--b:${b || '#f4f5f7'}"><i></i><span>${n}</span></button>`).join('')}</div>
-        <div><span class="lbl">강조 색 (직접 고르기)</span><div class="colors" data-accent></div></div>
+        <div class="look-presets">${LOOKS.map(([k, n, c, b]) => `<button type="button" class="lp ${look.preset === k && !look.accent ? 'on' : ''}" data-look="${k}" style="--c:${c};--b:${b || '#f4f5f7'}"><i></i><span>${n}</span></button>`).join('')}
+          <label class="lp lp-any ${look.accent ? 'on' : ''}" style="--c:${look.accent || '#4c6ef5'};--b:#f4f5f7"><i></i><span>직접</span><input type="color" name="accent" value="${look.accent || '#4c6ef5'}"></label></div>
         <div class="drop-file" data-drop role="button" tabindex="0">
           ${bg ? `<img src="${bg}" alt="">` : '<span class="df-ic" aria-hidden="true">🖼️</span>'}
           <b>${bg ? '배경 사진 바꾸기' : '배경 사진 넣기'}</b>
@@ -765,37 +750,34 @@
         </div>
         ${bg ? `<label>배경 어둡게 <input type="range" name="dim" min="0" max="80" value="${look.dim}"></label>
           <label>배경 흐리게 <input type="range" name="blur" min="0" max="16" value="${look.blur}"></label>` : ''}
-        <label>밝기
-          <select name="theme">
-            <option value="system" ${st.theme === 'system' ? 'selected' : ''}>휴대폰 설정 따르기</option>
-            <option value="light" ${st.theme === 'light' ? 'selected' : ''}>밝게</option>
-            <option value="dark" ${st.theme === 'dark' ? 'selected' : ''}>어둡게</option>
-          </select></label>
-        <label>앱 이름 <input name="appname" placeholder="나의 일정" value="${esc(look.name)}" maxlength="20"></label>
-        <div class="btns">
-          <button class="btn" data-act="look-export">내 테마를 파일로 저장</button>
-          ${bg ? '<button class="btn ghost" data-act="bg-off">배경 사진 빼기</button>' : ''}
+        <div class="f-row">
+          <label>밝기
+            <select name="theme">
+              <option value="system" ${st.theme === 'system' ? 'selected' : ''}>휴대폰 따르기</option>
+              <option value="light" ${st.theme === 'light' ? 'selected' : ''}>밝게</option>
+              <option value="dark" ${st.theme === 'dark' ? 'selected' : ''}>어둡게</option>
+            </select></label>
+          <label>앱 이름 <input name="appname" placeholder="나의 일정" value="${esc(look.name)}" maxlength="20"></label>
+        </div>
+        <div class="btns small">
+          <button class="btn" data-act="look-export">테마 파일로 저장</button>
+          ${bg ? '<button class="btn ghost" data-act="bg-off">배경 빼기</button>' : ''}
           <button class="btn ghost" data-act="look-reset">처음 모양으로</button>
         </div>
       </section>
       <section class="mo-card">
-        <h3>입력</h3>
+        <h3>⚙️ 설정</h3>
         <label>숫자만 쓴 1~6시 ("3시 기상")
           <select name="smallHour">
             <option value="am" ${st.smallHour === 'am' ? 'selected' : ''}>오전 (3시 → 03:00)</option>
             <option value="pm" ${st.smallHour === 'pm' ? 'selected' : ''}>오후 (3시 → 15:00)</option>
           </select></label>
         <label class="row"><input type="checkbox" name="nowLine" ${st.nowLine ? 'checked' : ''}> 하루 화면에 현재 시각 선 표시</label>
-      </section>
-      <section class="mo-card">
-        <h3>기타</h3>
         <div class="btns">
-          <button class="btn" data-act="restore">🗑 최근 삭제한 것 되살리기</button>
-          <button class="btn" data-act="pc">PC 화면으로 보기</button>
+          <button class="btn" data-act="restore">🗑 지운 것 되살리기 (30분)</button>
+          <button class="btn" data-act="pc">PC 화면으로</button>
         </div>
-        <p class="muted">지운 것은 30분 안에 골라서 되살릴 수 있어요. 홈 화면에 추가하면 앱처럼 열립니다 (아이폰: 공유 → 홈 화면에 추가).</p>
-      </section>
-      <details class="mo-card adv sync-card">
+      <details class="adv sync-card">
         <summary>PC와 같은 일정 보기 (동기화 · 고급)${cfg.token ? ` <span class="pill">${esc(syncStatus.text || '연결됨')}</span>` : ''}</summary>
         <p class="muted">${cfg.token ? '연결되어 있어요.' : 'GitHub를 쓰는 경우에만 필요해요. 비공개 저장소와 토큰을 넣으면 PC 화면과 같은 일정이 보여요.'}</p>
         <label>저장소 <input name="repo" placeholder="아이디/저장소이름" value="${esc(cfg.repo || '')}" autocapitalize="off"></label>
@@ -804,7 +786,9 @@
           <button class="btn primary" data-act="sync-save">${cfg.token ? '저장하고 동기화' : '연결'}</button>
           ${cfg.token ? '<button class="btn" data-act="sync-now">지금 동기화</button><button class="btn ghost" data-act="sync-off">끊기</button>' : ''}
         </div>
-      </details>`;
+      </details>
+      </section>
+      <p class="muted foot">홈 화면에 추가하면 앱처럼 열려요 (아이폰: 공유 → 홈 화면에 추가)</p>`;
     const f = (n) => $(`[name="${n}"]`, main);
     // AI
     for (const b of $$('[data-ai]', main)) b.onclick = () => { saveMai({ app: b.dataset.ai }); toast(`${aiName(b.dataset.ai)}을(를) 쓸게요`); render(); };
@@ -822,7 +806,9 @@
     if (aiOff) aiOff.onclick = () => { const c = aiCfg(); c.key = ''; localStorage.setItem(AI_KEY, JSON.stringify(c)); if (loadMai().app === 'direct') saveMai({ app: 'claude' }); render(); };
     // 꾸미기
     for (const b of $$('[data-look]', main)) b.onclick = () => { look.preset = b.dataset.look; look.accent = ''; saveLook(); render(); };
-    colorRow($('[data-accent]', main), look.accent || (LOOKS.find((l) => l[0] === look.preset) || LOOKS[0])[2], (c) => { look.accent = c; saveLook(); for (const p of $$('.lp', main)) p.classList.remove('on'); });
+    // 테마 줄 끝 "직접": 아무 색이나 강조 색으로
+    const acc = f('accent');
+    acc.oninput = () => { look.accent = acc.value; acc.parentNode.style.setProperty('--c', acc.value); for (const p of $$('.lp', main)) p.classList.toggle('on', p === acc.parentNode); saveLook(); };
     const drop = $('[data-drop]', main);
     const fileIn = $('input[type="file"]', drop);
     drop.onclick = (e) => { if (e.target !== fileIn) fileIn.click(); };
@@ -1232,9 +1218,11 @@ ${ask}
         <label>끝 <input type="time" name="end" value="${ev.end || '10:00'}" step="300"></label></div>
       <div class="loc-box"><label>장소 <input name="location" value="${esc(ev.location || '')}" placeholder="어디서? (예: 강남역)" autocomplete="off"></label>
         <div class="loc-sug"></div></div>
-      <label>반복 <select name="repeat">${repeatOptions(ev.repeat, ev.seriesDate || ev.date || ui.date)}</select></label>
       <div class="color-box"><span class="lbl">색</span><div class="colors"></div></div>
-      <label>메모 <textarea name="memo" rows="3">${esc(ev.memo || '')}</textarea></label>
+      <details class="adv more-f" ${ev.repeat || ev.memo ? 'open' : ''}><summary>반복 · 메모${ev.repeat ? ` <span class="pill">↻ ${esc(K.repeatLabel(ev.repeat, ev.seriesDate || ev.date || ui.date))}</span>` : ''}</summary>
+        <label>반복 <select name="repeat">${repeatOptions(ev.repeat, ev.seriesDate || ev.date || ui.date)}</select></label>
+        <label>메모 <textarea name="memo" rows="3">${esc(ev.memo || '')}</textarea></label>
+      </details>
       <div class="sheet-actions">
         ${isNew ? '' : '<button class="btn danger" data-act="del">삭제</button>'}
         <span class="sp"></span>
@@ -1288,7 +1276,7 @@ ${ask}
           got.push(`${f('start').value}–${f('end').value}`);
         }
         if (r.location) { f('location').value = r.location; drawPlaces(); got.push('@' + r.location); }
-        if (r.repeat) { curRep = r.repeat; f('repeat').innerHTML = repeatOptions(r.repeat, f('date').value); got.push('↻ ' + K.repeatLabel(r.repeat, f('date').value)); }
+        if (r.repeat) { curRep = r.repeat; f('repeat').innerHTML = repeatOptions(r.repeat, f('date').value); $('.more-f', m).open = true; got.push('↻ ' + K.repeatLabel(r.repeat, f('date').value)); }
         const note = $('.t-parsed', m);
         if (note) { note.textContent = `문장에서 채움: ${got.join(' · ')}`; note.hidden = false; }
       };
@@ -1322,7 +1310,7 @@ ${ask}
           scopeSheet('반복 일정 삭제', (scope) => changeOccurrence(occ, scope, null, { one: '이 날만 삭제했습니다', after: '이 날부터 삭제했습니다', all: '반복 전체를 삭제했습니다' }[scope]));
         } else {
           closeSheet();
-          mutate(`"${ev.title}" 삭제 · 더보기에서 30분 안에 되살릴 수 있어요`, (s) => { s.events = s.events.filter((x) => x.id !== ev.id); });
+          mutate(`"${ev.title}" 삭제`, (s) => { s.events = s.events.filter((x) => x.id !== ev.id); });
         }
       };
     });
@@ -1402,7 +1390,7 @@ ${ask}
       const list = recentPlaces(at[1]).slice(0, 4);
       if (list.length) chips.push(`<div class="qp-places">${list.map((p) => `<button type="button" class="place" data-qplace="${esc(p.name)}"><b>📍 ${esc(p.name)}</b><small>${esc(placeWhen(p))}</small></button>`).join('')}</div>`);
     }
-    if (ui.tab !== 'tasks') chips.push('<div class="qp-drag"><span class="grip-dots" aria-hidden="true"></span>끌어서 원하는 시간·날짜에 놓기 <em>또는 추가</em></div>');
+    if (ui.tab !== 'tasks') chips.push('<div class="qp-drag"><span class="grip-dots" aria-hidden="true"></span>끌어서 원하는 시간에 놓기</div>');
     box.innerHTML = chips.join('');
     box.hidden = false;
     box.classList.toggle('draggable', ui.tab !== 'tasks');
@@ -1433,7 +1421,7 @@ ${ask}
     return [...map.values()]
       .filter((p) => !qq || (p.name.toLowerCase().includes(qq) && p.name.toLowerCase() !== qq))
       .sort((a, b) => (b.past || '').localeCompare(a.past || '') || (a.next || '9').localeCompare(b.next || '9'))
-      .slice(0, 6);
+      .slice(0, 4);
   }
   function placeWhen(p) {
     const n = p.n > 1 ? ` · ${p.n}번` : '';
@@ -1532,6 +1520,13 @@ ${ask}
     x.classList.add('show');
     if (opts.el) opts.el.classList.add('lifted');
     document.body.classList.add('m-dragging');
+    const head = $('.d-head');
+    if (opts.onUnset && head) {
+      const z = document.createElement('div');
+      z.className = 'd-unset';
+      z.textContent = opts.unsetLabel || '여기 놓으면 시간 빼고 위 칸으로';
+      head.appendChild(z);
+    }
     try { if (navigator.vibrate) navigator.vibrate(12); } catch (err) { /* 진동 없음 */ }
     moveDrag(e.clientX, e.clientY);
     requestAnimationFrame(autoScroll);
@@ -1545,9 +1540,6 @@ ${ask}
     }
     const el = document.elementFromPoint(x, y);
     if (!el) return null;
-    // 입력칸 위에 놓으면 다시 입력칸으로 (만들던 자리로 되돌리기)
-    const qb = el.closest('#m-quick');
-    if (qb && drag.onInput) return { type: 'input', el: qb };
     const cols = el.closest('.d-cols');
     if (cols) {
       const r = cols.getBoundingClientRect();
@@ -1557,6 +1549,9 @@ ${ask}
     }
     const day = el.closest('.ws-day, .mo-cell');
     if (day) return { type: 'day', date: day.dataset.date, el: day };
+    // 위쪽(입력칸·하루 종일 칸)에 놓으면 시간을 빼고 위 칸으로 (만들던 자리로 되돌리기)
+    const top = drag.onUnset && el.closest('.d-unset, .d-allday');
+    if (top) return { type: 'unset', el: $('.d-unset') || top };
     return null;
   }
 
@@ -1584,7 +1579,7 @@ ${ask}
       if (t && t.el) t.el.classList.add('drop-on');
       $('small', drag.ghost).textContent = !t ? '여기서 놓으면 제자리로'
         : t.type === 'cancel' ? (drag.cancelLabel || '놓으면 취소')
-        : t.type === 'input' ? '놓으면 입력칸으로 되돌리기'
+        : t.type === 'unset' ? '놓으면 시간 빼고 위 칸으로'
         : `${shortDate(t.date)}로 옮기기`;
     }
   }
@@ -1592,7 +1587,7 @@ ${ask}
   // 화면 위·아래 끝에 가까이 가면 저절로 스크롤
   function autoScroll() {
     if (!drag) return;
-    if (drag.target && drag.target.type === 'input') { requestAnimationFrame(autoScroll); return; }
+    if (drag.target && drag.target.type === 'unset') { requestAnimationFrame(autoScroll); return; }
     const r = main.getBoundingClientRect();
     const edge = 64;
     let dy = 0;
@@ -1611,6 +1606,7 @@ ${ask}
     const back = cancel || !d.target;
     const ind = $('.d-drop');
     if (ind) ind.remove();
+    for (const z of $$('.d-unset')) z.remove();
     for (const x of $$('.drop-on')) x.classList.remove('drop-on');
     document.body.classList.remove('m-dragging');
     if (back) {
@@ -1631,7 +1627,7 @@ ${ask}
     setTimeout(() => { suppressClick = false; }, 400);
     if (back) return;
     if (d.target.type === 'cancel') { if (d.onCancel) d.onCancel(); }
-    else if (d.target.type === 'input') d.onInput();
+    else if (d.target.type === 'unset') d.onUnset();
     else d.onDrop(d.target);
   }
   document.addEventListener('pointermove', (e) => { if (drag) moveDrag(e.clientX, e.clientY); });
@@ -1643,36 +1639,28 @@ ${ask}
     if (t.type === 'time') return { start: toHM(t.min), end: toHM(Math.min(t.min + dur, 24 * 60 - 1)) };
     return { start: keepStart || null, end: keepEnd || null };
   }
+  // 일정 길이(분): 시간을 뺀 일정은 뺄 때의 길이를 기억해 둠
+  const durOf = (e) => (e.start && !isMulti(e) ? Math.max(toMin(e.end || e.start) - toMin(e.start), SNAP) : e.dur || 60);
   function moveEventTo(inst, t) {
-    const timedEv = inst.start && !isMulti(inst);
-    const dur = timedEv ? Math.max(toMin(inst.end || inst.start) - toMin(inst.start), SNAP) : 60;
+    const dur = durOf(inst);
     const changes = Object.assign({ date: t.date }, timesFor(t, dur, inst.start, inst.end));
-    if (t.type === 'time') changes.endDate = null;
+    if (t.type === 'time') { changes.endDate = null; changes.dur = undefined; }
     else if (isMulti(inst)) changes.endDate = shiftYmd(inst.endDate, dayDiff(inst.date, t.date));
     if (changes.date === inst.date && changes.start === inst.start && changes.end === inst.end && changes.endDate === undefined) return;
     const label = `"${inst.title}" → ${relKo(t.date) || shortDate(t.date)}${changes.start ? ` ${changes.start}` : ''}`;
     if (inst.repeat) changeOccurrence(inst, 'one', changes, `${label} (이 날만)`);
     else mutate(label, (s) => { const x = findEvent(s, inst.id); if (x) Object.assign(x, changes); });
   }
-  // 시간표에 넣은 일정을 입력칸으로 되돌림: 일정에서 빠지고 글자는 입력칸에 (다시 끌어서 넣을 수 있음)
-  function backToInput(inst) {
-    const text = inst.title + (inst.location ? ` @${inst.location}` : '');
-    if (inst.repeat) changeOccurrence(inst, 'one', null, `"${inst.title}" 이 날만 빼서 입력칸으로 되돌렸습니다`);
-    else mutate(`"${inst.title}"을(를) 입력칸으로 되돌렸습니다`, (s) => { s.events = s.events.filter((x) => x.id !== inst.id); });
-    quickIn.value = text;
-    updateQuickPreview();
+  // 시간표의 일정을 위 칸으로: 시간만 빠지고 일정(색·장소·메모)은 그대로, 위 칸에서 다시 끌어 넣으면 길이도 그대로
+  function unsetTime(inst) {
+    const changes = { start: null, end: null, endDate: null, dur: durOf(inst) };
+    const label = `"${inst.title}" 시간을 뺐어요 · 다시 끌어 넣으면 돼요`;
+    if (inst.repeat) changeOccurrence(inst, 'one', changes, label);
+    else mutate(label, (s) => { const x = findEvent(s, inst.id); if (x) Object.assign(x, changes); });
   }
   function deleteEventQuick(inst) {
     if (inst.repeat) changeOccurrence(inst, 'one', null, `"${inst.title}" 이 날만 삭제했습니다`);
-    else mutate(`"${inst.title}" 삭제 · 더보기에서 30분 안에 되살릴 수 있어요`, (s) => { s.events = s.events.filter((x) => x.id !== inst.id); });
-  }
-  function taskToEvent(task, t) {
-    if (t.type === 'day') { mutate(`할 일을 ${shortDate(t.date)}로 옮겼습니다`, (s) => { const x = findTask(s, task.id); if (x) x.date = t.date; }); return; }
-    const { start, end } = timesFor(t, 60);
-    mutate(`"${task.title}"을(를) ${start} 일정으로`, (s) => {
-      s.events.push({ id: uid(), title: task.title, date: t.date, endDate: null, start, end, location: '', color: COLORS[1], memo: task.memo || '', props: task.props || {}, repeat: null, exdates: [] });
-      s.tasks = s.tasks.filter((x) => x.id !== task.id);
-    }, { noTrash: true });
+    else mutate(`"${inst.title}" 삭제`, (s) => { s.events = s.events.filter((x) => x.id !== inst.id); });
   }
   // 입력칸 미리보기를 끌어서 놓기
   pressDrag($('#m-quick-preview'), () => {
@@ -1681,22 +1669,25 @@ ${ask}
     const r = parseText(raw);
     const dur = r.start && r.end ? (toMin(r.end) - toMin(r.start) > 0 ? toMin(r.end) - toMin(r.start) : 60) : 60;
     quickIn.blur();
+    const place = (t, noTime) => {
+      const times = noTime ? { start: null, end: null } : timesFor(t, dur, r.type === 'event' ? r.start : null, r.type === 'event' ? r.end : null);
+      const endDate = !noTime && t.type === 'day' && r.endDate && r.date ? shiftYmd(r.endDate, dayDiff(r.date, t.date)) : null;
+      const title = r.title || raw;
+      quickIn.value = '';
+      updateQuickPreview();
+      mutate(`${relKo(t.date) || shortDate(t.date)}${times.start ? ` ${times.start}` : ''}에 "${title}" 추가`, (s) => s.events.push({
+        id: uid(), title, date: t.date, endDate, start: times.start, end: times.end, location: r.location || '', color: COLORS[0], memo: '',
+        props: {}, repeat: r.repeat || null, exdates: [], dur: noTime && r.start ? dur : undefined,
+      }));
+      if (t.date !== ui.date) { setDate(t.date); render(); }
+    };
     return {
       title: r.title || raw, color: COLORS[0], dur, grab: 0,
       cancelLabel: '놓으면 입력 취소',
+      unsetLabel: '여기 놓으면 시간 없이 추가',
+      onUnset: () => place({ type: 'day', date: r.date || ui.date }, true),
       onCancel: () => { quickIn.value = ''; updateQuickPreview(); toast('입력을 취소했습니다'); },
-      onDrop: (t) => {
-        const times = timesFor(t, dur, r.type === 'event' ? r.start : null, r.type === 'event' ? r.end : null);
-        const endDate = t.type === 'day' && r.endDate && r.date ? shiftYmd(r.endDate, dayDiff(r.date, t.date)) : null;
-        const title = r.title || raw;
-        quickIn.value = '';
-        updateQuickPreview();
-        mutate(`${relKo(t.date) || shortDate(t.date)}${times.start ? ` ${times.start}` : ''}에 "${title}" 추가`, (s) => s.events.push({
-          id: uid(), title, date: t.date, endDate, start: times.start, end: times.end, location: r.location || '', color: COLORS[0], memo: '',
-          props: {}, repeat: r.repeat || null, exdates: [],
-        }));
-        if (t.date !== ui.date) { setDate(t.date); render(); }
-      },
+      onDrop: (t) => place(t),
     };
   }, true);
   $('#m-quick').onsubmit = (e) => {
@@ -1713,7 +1704,7 @@ ${ask}
       mutate(`할 일 "${title}" 추가`, (s) => s.tasks.push({ id: uid(), title, done: false, date, memo: '', props: {}, repeat: r.repeat || null }));
     } else {
       const date = r.date || ui.date;
-      mutate(`${shortDate(date)}에 "${title}" 추가${r.start ? "" : " · 꾹 눌러 시간표로 끌면 시간 지정"}`, (s) => s.events.push({
+      mutate(`${shortDate(date)}에 "${title}" 추가${r.start ? '' : ' · 꾹 눌러 끌면 시간 지정'}`, (s) => s.events.push({
         id: uid(), title, date, endDate: r.endDate || null, start: r.start, end: r.end, location: r.location || '', color: COLORS[0], memo: '',
         props: {}, repeat: r.repeat || null, exdates: [],
       }));
