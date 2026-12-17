@@ -674,7 +674,7 @@
         const cont = multi && ds !== e.date; // 전날부터 이어지는 칸
         const tip = `${e.title}${multi ? ` (${spanLabel(e)})` : ''}${e.repeat ? ` (${K.repeatLabel(e.repeat, e.seriesDate || e.date)})` : ''}`;
         const showTime = e.start && !multi;
-        return `<div class="cal-chip ${e.start && !multi ? '' : 'fill'} ${multi ? 'multi' : ''} ${cont ? 'cont' : ''} ${multi && ds !== e.endDate ? 'goes' : ''}" data-id="${e.id}" data-occ="${e.date}" draggable="true" style="--c:${e.color}" title="${esc(tip)}">${showTime ? `${esc(e.start)} ` : ''}${cont && d.getDay() !== state.settings.weekStart ? '&nbsp;' : esc(e.title)}</div>`;
+        return `<div class="cal-chip ${e.start && !multi ? '' : 'fill'} ${multi ? 'multi' : ''} ${cont ? 'cont' : ''} ${multi && ds !== e.endDate ? 'goes' : ''}" data-id="${e.id}" data-occ="${e.date}" draggable="true" style="--c:${e.color}" title="${esc(tip)}">${showTime ? `<span class="chip-time">${esc(e.start)} </span>` : ''}${cont && d.getDay() !== state.settings.weekStart ? '&nbsp;' : esc(e.title)}</div>`;
       }).join('');
       const more = evs.length > 3 ? `<button class="cal-more" data-more="${ds}">+${evs.length - 3}개 더</button>` : '';
       cells += `<div class="${cls}" data-date="${ds}">
@@ -1066,6 +1066,12 @@
             dropZone().classList.toggle('over', target === 'trash');
             if (tp) tp.classList.toggle('over', target === 'task');
             block.classList.toggle('to-remove', !!target);
+            if (target) {
+              block.style.top = `${s0 / 60 * HOUR_PX}px`;
+              block.style.transform = '';
+              if (timeEl) timeEl.textContent = target === 'trash' ? '놓으면 삭제' : '놓으면 할 일로';
+              return;
+            }
           }
           const d = Math.round(dy / HOUR_PX * 60 / SNAP) * SNAP;
           if (mode === 'move') {
