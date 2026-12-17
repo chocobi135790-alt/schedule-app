@@ -79,7 +79,7 @@
 
   function defaultSettings() {
     // smallHour: 숫자만 쓴 1~6시를 오전('am')/오후('pm')로, notify: 시작 몇 분 전 알림 (0=끔)
-    return { showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, theme: 'system', smallHour: 'am', notify: 10 };
+    return { showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, theme: 'system', smallHour: 'am', notify: 10, nowLine: false };
   }
 
   // 처음 여는 사람은 빈 상태로 시작 (예시는 Ctrl+K → "예시 데이터 넣기")
@@ -434,6 +434,7 @@
           <option value="1" ${st.weekStart === 1 ? 'selected' : ''}>월요일</option>
         </select>
       </label>
+      <label class="check"><input type="checkbox" name="nowLine" ${st.nowLine ? 'checked' : ''}> 타임라인에 현재 시각 선(빨간 줄) 표시</label>
       <label class="field"><span>타임라인을 열 때 보이는 시각</span>
         <select name="dayStartHour">${[5, 6, 7, 8, 9, 10].map((h) => `<option value="${h}" ${st.dayStartHour === h ? 'selected' : ''}>${h}시부터</option>`).join('')}</select>
       </label>
@@ -470,6 +471,7 @@
     };
     drawPerm();
     f('notify').onchange = (e) => mutate(null, (s) => { s.settings.notify = +e.target.value; });
+    f('nowLine').onchange = (e) => mutate(null, (s) => { s.settings.nowLine = e.target.checked; });
     f('showHolidays').onchange = (e) => mutate(null, (s) => { s.settings.showHolidays = e.target.checked; });
     f('lunar').onchange = (e) => mutate(null, (s) => { s.settings.lunar = e.target.value; });
     f('weekStart').onchange = (e) => mutate(null, (s) => { s.settings.weekStart = +e.target.value; });
@@ -647,6 +649,26 @@
   }
 
   /* 달력 */
+  // 휴대폰 달력 아래에 펼쳐지는 선택한 날 목록 (넓은 화면에서는 CSS로 숨김)
+  function dayAgenda(ds) {
+    const { hol } = dayInfo(ds);
+    const evs = eventsOn(ds);
+    const tasks = state.tasks.filter((t) => t.date === ds).sort((a, b) => a.done - b.done);
+    const when = (e) => (isMulti(e) ? spanLabel(e) : e.start ? `${e.start}${e.end ? `–${e.end}` : ''}` : '종일');
+    const evRows = evs.map((e) => `<button class="ag-row" data-ag="ev" data-id="${e.id}" style="--c:${e.color}">
+        <span class="ag-time">${esc(when(e))}</span>
+        <span class="ag-title">${esc(e.title)}${e.repeat ? ' <span class="ag-rep">↻</span>' : ''}${e.location ? `<small>${esc(e.location)}</small>` : ''}</span>
+      </button>`).join('');
+    const taskRows = tasks.map((t) => `<button class="ag-row ag-task ${t.done ? 'done' : ''}" data-ag="task" data-id="${t.id}">
+        <span class="ag-time">${t.done ? '✓ 완료' : '할 일'}</span><span class="ag-title">${esc(t.title)}</span>
+      </button>`).join('');
+    return `<section class="cal-agenda" aria-label="선택한 날 일정">
+      <div class="ag-head"><b>${formatDateKo(ds)}</b>${hol ? `<span class="ag-hol">${esc(hol)}</span>` : ''}
+        <button class="btn sm" data-ag="new">+ 일정</button></div>
+      ${evRows || taskRows ? evRows + taskRows : '<div class="ag-empty">일정이 없습니다. + 일정으로 추가하세요.</div>'}
+    </section>`;
+  }
+
   function renderCalendar(el) {
     const [y, m] = ui.viewMonth.split('-').map(Number);
     const ws = state.settings.weekStart;
@@ -677,12 +699,14 @@
         return `<div class="cal-chip ${e.start && !multi ? '' : 'fill'} ${multi ? 'multi' : ''} ${cont ? 'cont' : ''} ${multi && ds !== e.endDate ? 'goes' : ''}" data-id="${e.id}" data-occ="${e.date}" draggable="true" style="--c:${e.color}" title="${esc(tip)}">${showTime ? `<span class="chip-time">${esc(e.start)} </span>` : ''}${cont && d.getDay() !== state.settings.weekStart ? '&nbsp;' : esc(e.title)}</div>`;
       }).join('');
       const more = evs.length > 3 ? `<button class="cal-more" data-more="${ds}">+${evs.length - 3}개 더</button>` : '';
+      // 휴대폰에서는 제목 대신 색 점 (CSS로 전환)
+      const dots = evs.length ? `<div class="cal-dots">${evs.slice(0, 4).map((e) => `<i style="--c:${e.color}"></i>`).join('')}${evs.length > 4 ? '<b>+</b>' : ''}</div>` : '';
       cells += `<div class="${cls}" data-date="${ds}">
         <div class="cal-num">
           <span class="n">${d.getDate()}</span>${hol ? `<span class="hname" title="${esc(hol)}">${esc(hol)}</span>` : ''}
           <span class="cal-r">${lunar ? `<span class="lunar" title="음력">${lunar}</span>` : ''}${taskCount ? `<span class="tcount" title="할 일 ${taskCount}개">✓${taskCount}</span>` : ''}</span>
         </div>
-        ${chips}${more}
+        ${chips}${more}${dots}
       </div>`;
     }
     const heads = [0, 1, 2, 3, 4, 5, 6].map((i) => (i + ws) % 7)
@@ -700,11 +724,21 @@
       <div class="cal">
         <div class="cal-week">${heads}</div>
         <div class="cal-grid">${cells}</div>
-      </div>`;
+      </div>
+      ${dayAgenda(ui.selectedDate)}`;
 
     el.querySelector('[data-act="prev"]').onclick = () => { ui.viewMonth = ymd(new Date(y, m - 2, 1)).slice(0, 7); render(); };
     el.querySelector('[data-act="next"]').onclick = () => { ui.viewMonth = ymd(new Date(y, m, 1)).slice(0, 7); render(); };
     el.querySelector('[data-act="today"]').onclick = () => goDate(todayStr());
+
+    $('.cal-agenda', el).onclick = (e) => {
+      const row = e.target.closest('[data-ag]');
+      if (!row) return;
+      const sel = ui.selectedDate;
+      if (row.dataset.ag === 'new') openEventModal({ date: sel }, true);
+      else if (row.dataset.ag === 'ev') { const inst = eventsOn(sel).find((x) => x.id === row.dataset.id); if (inst) openEventModal(inst); }
+      else if (row.dataset.ag === 'task') { const t = findTask(state, row.dataset.id); if (t) openTaskModal(t); }
+    };
 
     for (const cell of $$('.cal-cell', el)) {
       const ds = cell.dataset.date;
@@ -902,7 +936,7 @@
           <div class="resize" title="끌어서 길이 조절"></div>
         </div>`;
       }).join('');
-      return `<div class="tl-col ${ds === today ? 'is-today' : ''}" data-date="${ds}">${blocks}${ds === today ? `<div class="tl-now" style="top:${nowTop}px"></div>` : ''}</div>`;
+      return `<div class="tl-col ${ds === today ? 'is-today' : ''}" data-date="${ds}">${blocks}${ds === today && state.settings.nowLine ? `<div class="tl-now" style="top:${nowTop}px"></div>` : ''}</div>`;
     }).join('');
 
     const alldayCols = dates.map((ds) => `<div class="ad-col" data-date="${ds}">${instances[ds].filter((e) => !e.start || isMulti(e))

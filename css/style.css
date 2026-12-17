@@ -768,3 +768,33 @@ body.drag-event .panel-tasks.over::after { background: color-mix(in srgb, color-
   .cal-chip .chip-time { display: none; }
   body.drag-event .panel-tasks::after { place-items: start center; padding-top: 58px; }
 }
+
+/* ───────── 휴대폰 달력: 색 점 + 선택한 날 목록 ───────── */
+.cal-dots, .cal-agenda { display: none; }
+@media (max-width: 700px) {
+  .panel-calendar { min-height: 0; }
+  .cal { flex: none; }
+  .cal-grid { grid-template-rows: repeat(6, 50px); }
+  .cal-cell { align-items: center; padding: 4px 2px; gap: 3px; }
+  .cal-num { justify-content: center; }
+  .cal-num .hname, .cal-r { display: none; }
+  .cal-chip, .cal-more { display: none; }
+  .cal-dots { display: flex; gap: 3px; justify-content: center; align-items: center; height: 6px; }
+  .cal-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+  .cal-dots b { font-size: 9px; line-height: 6px; color: var(--muted); font-weight: 700; }
+  .cal-agenda { display: block; border-top: 1px solid var(--line); padding: 10px 12px 12px; }
+  .ag-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 15px; }
+  .ag-head .btn { margin-left: auto; }
+  .ag-hol { font-size: 12px; color: var(--sun); }
+  .ag-row { display: flex; align-items: flex-start; gap: 10px; width: 100%; text-align: left; padding: 9px 6px 9px 10px; border-radius: 8px; border: 0; border-left: 3px solid var(--c, transparent); background: transparent; color: inherit; font: inherit; }
+  .ag-row + .ag-row { margin-top: 2px; }
+  .ag-row:active { background: var(--line-soft); }
+  .ag-time { flex: none; width: 92px; font-size: 12px; color: var(--muted); padding-top: 2px; font-variant-numeric: tabular-nums; }
+  .ag-title { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; }
+  .ag-title small { display: block; font-weight: 400; font-size: 12px; color: var(--muted); }
+  .ag-rep { color: var(--muted); font-weight: 400; }
+  .ag-task { --c: #2f9e44; }
+  .ag-task .ag-time { color: #2f9e44; }
+  .ag-task.done .ag-title { text-decoration: line-through; color: var(--faint); }
+  .ag-empty { font-size: 13px; color: var(--muted); padding: 8px 2px; }
+}
