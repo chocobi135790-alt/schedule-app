@@ -177,14 +177,15 @@
     syncSoon();
   }
 
-  function mutate(label, fn) {
+  // opts.noTrash: 일정↔할 일 바꾸기처럼 지운 게 아니면 휴지통에 넣지 않음
+  function mutate(label, fn, opts = {}) {
     const beforeStr = JSON.stringify(state);
     const before = JSON.parse(beforeStr);
     undoStack.push(beforeStr);
     fn(state);
     const now = Date.now();
     // 지운 일정·할 일은 휴지통으로
-    const removed = S.removedItems(before, state);
+    const removed = opts.noTrash ? [] : S.removedItems(before, state);
     if (removed.length) state.trash = [...removed.map((r) => Object.assign(r, { at: now })), ...state.trash].slice(0, 300);
     S.stamp(before, state, now);
     saveUndo();
@@ -673,7 +674,7 @@
         const cont = multi && ds !== e.date; // 전날부터 이어지는 칸
         const tip = `${e.title}${multi ? ` (${spanLabel(e)})` : ''}${e.repeat ? ` (${K.repeatLabel(e.repeat, e.seriesDate || e.date)})` : ''}`;
         const showTime = e.start && !multi;
-        return `<div class="cal-chip ${e.start && !multi ? '' : 'fill'} ${multi ? 'multi' : ''} ${cont ? 'cont' : ''} ${multi && ds !== e.endDate ? 'goes' : ''}" data-id="${e.id}" data-occ="${e.date}" style="--c:${e.color}" title="${esc(tip)}">${showTime ? `${esc(e.start)} ` : ''}${cont && d.getDay() !== state.settings.weekStart ? '&nbsp;' : esc(e.title)}</div>`;
+        return `<div class="cal-chip ${e.start && !multi ? '' : 'fill'} ${multi ? 'multi' : ''} ${cont ? 'cont' : ''} ${multi && ds !== e.endDate ? 'goes' : ''}" data-id="${e.id}" data-occ="${e.date}" draggable="true" style="--c:${e.color}" title="${esc(tip)}">${showTime ? `${esc(e.start)} ` : ''}${cont && d.getDay() !== state.settings.weekStart ? '&nbsp;' : esc(e.title)}</div>`;
       }).join('');
       const more = evs.length > 3 ? `<button class="cal-more" data-more="${ds}">+${evs.length - 3}개 더</button>` : '';
       cells += `<div class="${cls}" data-date="${ds}">
@@ -720,15 +721,106 @@
         ui.selectedDate = ds; ui.tlScroll = null; render();
       };
       cell.ondblclick = () => openEventModal({ date: ds }, true);
-      cell.ondragover = (e) => { if (e.dataTransfer.types.includes('text/task')) { e.preventDefault(); cell.classList.add('drop'); } };
+      const accepts = (e) => e.dataTransfer.types.includes('text/task') || e.dataTransfer.types.includes('text/event');
+      cell.ondragover = (e) => { if (accepts(e)) { e.preventDefault(); cell.classList.add('drop'); } };
       cell.ondragleave = () => cell.classList.remove('drop');
       cell.ondrop = (e) => {
         e.preventDefault();
+        endItemDrag();
+        const evRaw = e.dataTransfer.getData('text/event');
+        if (evRaw) { const d = JSON.parse(evRaw); moveEventByDays(d.id, d.occ, dayDiff(d.from, ds)); return; }
         const id = e.dataTransfer.getData('text/task');
         if (!id) return;
         mutate(`할 일을 ${formatDateKo(ds)}로 옮겼습니다`, (s) => { const t = findTask(s, id); if (t) t.date = ds; });
       };
+      // 달력의 일정을 끌어 다른 날로 옮기기 (휴지통·할 일 목록에 놓으면 삭제·할 일로)
+      for (const chip of $$('.cal-chip', cell)) {
+        chip.ondragstart = (e) => {
+          e.dataTransfer.setData('text/event', JSON.stringify({ id: chip.dataset.id, occ: chip.dataset.occ, from: ds }));
+          e.dataTransfer.effectAllowed = 'move';
+          startItemDrag('event');
+        };
+        chip.ondragend = endItemDrag;
+      }
     }
+  }
+
+  /* ───────── 끌어서 삭제 · 할 일로 바꾸기 ───────── */
+  const inRect = (el, x, y) => {
+    if (!el || el.hidden) return false;
+    const r = el.getBoundingClientRect();
+    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  };
+  const instOf = (id, occ) => eventsOn(occ).find((x) => x.id === id) || null;
+
+  function dropZone() {
+    let z = $('#drop-zone');
+    if (z) return z;
+    z = document.createElement('div');
+    z.id = 'drop-zone';
+    z.className = 'drop-zone';
+    z.hidden = true;
+    z.innerHTML = '<span class="dz-icon" aria-hidden="true">🗑</span><b>여기에 놓으면 삭제</b><span class="dz-sub">휴지통에서 복구 가능</span>';
+    const accepts = (e) => e.dataTransfer.types.includes('text/task') || e.dataTransfer.types.includes('text/event');
+    z.ondragover = (e) => { if (accepts(e)) { e.preventDefault(); z.classList.add('over'); } };
+    z.ondragleave = () => z.classList.remove('over');
+    z.ondrop = (e) => {
+      e.preventDefault();
+      endItemDrag();
+      const evRaw = e.dataTransfer.getData('text/event');
+      if (evRaw) { const d = JSON.parse(evRaw); const inst = instOf(d.id, d.occ); if (inst) deleteEventByDrag(inst); return; }
+      const id = e.dataTransfer.getData('text/task');
+      const t = id && findTask(state, id);
+      if (t) mutate(`할 일 "${t.title}"을(를) 삭제했습니다`, (s) => { s.tasks = s.tasks.filter((x) => x.id !== id); });
+    };
+    document.body.appendChild(z);
+    return z;
+  }
+  // 끄는 동안: 화면 아래 삭제 칸, (일정이면) 할 일 목록을 놓을 곳으로 표시
+  function startItemDrag(kind) {
+    dropZone().hidden = false;
+    document.body.classList.add(kind === 'event' ? 'drag-event' : 'drag-task');
+  }
+  function endItemDrag() {
+    const z = dropZone();
+    z.hidden = true;
+    z.classList.remove('over');
+    document.body.classList.remove('drag-event', 'drag-task');
+    $$('.panel-tasks.over').forEach((p) => p.classList.remove('over'));
+  }
+
+  function deleteEventByDrag(inst) {
+    if (inst.repeat) {
+      scopePicker('반복 일정 삭제', (scope) => changeOccurrence(inst, scope, null,
+        { one: '이 날만 삭제했습니다', after: '이 날부터 삭제했습니다', all: '반복 전체를 삭제했습니다' }[scope]));
+      return;
+    }
+    mutate(`"${inst.title}"을(를) 삭제했습니다 (휴지통에서 복구 가능)`, (s) => { s.events = s.events.filter((x) => x.id !== inst.id); });
+  }
+
+  // 일정 → 할 일 (반복 일정은 그 날 회차만 할 일로)
+  function eventToTask(inst) {
+    mutate(`"${inst.title}"을(를) 할 일로 바꿨습니다${inst.repeat ? ' (이 날만)' : ''}`, (s) => {
+      const ser = findEvent(s, inst.id);
+      if (!ser) return;
+      if (ser.repeat) ser.exdates = Array.from(new Set([...(ser.exdates || []), inst.date]));
+      else s.events = s.events.filter((x) => x.id !== inst.id);
+      s.tasks.push({
+        id: uid(), title: inst.title, done: false, date: inst.date,
+        memo: [inst.location ? `장소: ${inst.location}` : '', inst.memo || ''].filter(Boolean).join('\n'),
+        props: JSON.parse(JSON.stringify(inst.props || {})), subs: [],
+      });
+    }, { noTrash: true });
+  }
+
+  // 일정을 며칠 옮기기 (여러 날 일정은 기간 그대로, 반복 일정은 그 회차만)
+  function moveEventByDays(id, occ, delta) {
+    const inst = instOf(id, occ);
+    if (!inst || !delta) return;
+    const changes = { date: shiftYmd(inst.date, delta), endDate: isMulti(inst) ? shiftYmd(inst.endDate, delta) : null };
+    const label = `"${inst.title}"을(를) ${formatDateKo(changes.date)}로 옮겼습니다`;
+    if (inst.repeat) changeOccurrence(inst, 'one', changes, `${label} (이 날만)`);
+    else mutate(label, (s) => { const x = findEvent(s, id); if (x) Object.assign(x, changes); });
   }
 
   /* 타임라인 (하루 · 3일 · 주) */
@@ -881,6 +973,11 @@
       const y = clientY - grid.getBoundingClientRect().top;
       return clamp(Math.floor(y / HOUR_PX * 60 / SNAP) * SNAP, 0, 24 * 60 - SNAP);
     };
+    // 끄는 끝점: 가까운 15분 눈금으로 (16:00 선까지 끌면 16:00)
+    const minuteRound = (clientY) => {
+      const y = clientY - grid.getBoundingClientRect().top;
+      return clamp(Math.round(y / HOUR_PX * 60 / SNAP) * SNAP, 0, 24 * 60 - 1);
+    };
 
     for (const col of $$('.tl-col', el)) {
       const ds = col.dataset.date;
@@ -889,6 +986,31 @@
         if (e.target.closest('.tl-ev')) return;
         const s = Math.floor(minuteAt(e.clientY) / 30) * 30;
         openEventModal({ date: ds, start: toHM(s), end: toHM(s + 60) }, true);
+      };
+      // 빈 곳을 위아래로 끌면 그 시간 범위로 새 일정 (마우스·펜. 터치는 스크롤이 우선)
+      col.onpointerdown = (e) => {
+        if (e.button !== 0 || e.pointerType === 'touch' || e.target.closest('.tl-ev')) return;
+        const a = minuteAt(e.clientY), y0 = e.clientY;
+        let ghost = null, s = a, en = a + SNAP;
+        if (col.setPointerCapture) col.setPointerCapture(e.pointerId);
+        col.onpointermove = (m) => {
+          if (!ghost && Math.abs(m.clientY - y0) < 6) return;
+          if (!ghost) { ghost = document.createElement('div'); ghost.className = 'tl-ghost'; col.appendChild(ghost); }
+          const b = minuteRound(m.clientY);
+          if (b > a) { s = a; en = Math.max(b, a + SNAP); } else { s = Math.min(b, a); en = a + SNAP; }
+          en = Math.min(en, 24 * 60 - 1);
+          ghost.style.top = `${s / 60 * HOUR_PX}px`;
+          ghost.style.height = `${Math.max((en - s) / 60 * HOUR_PX - 2, 10)}px`;
+          ghost.textContent = `${toHM(s)}–${toHM(en)}`;
+        };
+        const finish = (cancel) => {
+          col.onpointermove = null; col.onpointerup = null; col.onpointercancel = null;
+          if (!ghost) return;
+          ghost.remove();
+          if (!cancel) openEventModal({ date: ds, start: toHM(s), end: toHM(en) }, true);
+        };
+        col.onpointerup = () => finish(false);
+        col.onpointercancel = () => finish(true);
       };
       // 할 일을 끌어다 놓으면 일정으로 바뀜
       let dropEl = null;
@@ -902,6 +1024,7 @@
       col.ondragleave = (e) => { if (!col.contains(e.relatedTarget) && dropEl) { dropEl.remove(); dropEl = null; } };
       col.ondrop = (e) => {
         e.preventDefault();
+        endItemDrag();
         if (dropEl) { dropEl.remove(); dropEl = null; }
         const id = e.dataTransfer.getData('text/task');
         if (!id) return;
@@ -911,7 +1034,7 @@
           if (!t) return;
           st.events.push({ id: uid(), title: t.title, date: ds, start: toHM(s), end: toHM(s + 60), location: '', color: COLORS[1], memo: t.memo || '', props: t.props || {} });
           st.tasks = st.tasks.filter((x) => x.id !== id);
-        });
+        }, { noTrash: true });
       };
     }
 
@@ -926,15 +1049,24 @@
         const s0 = toMin(ev.start), e0 = Math.max(toMin(ev.end), s0 + SNAP);
         const idx = dates.indexOf(block.dataset.date);
         const colW = block.parentElement.getBoundingClientRect().width;
-        let ns = s0, ne = e0, dd = 0, moved = false;
+        let ns = s0, ne = e0, dd = 0, moved = false, target = null; // target: 'trash' | 'task' | null
         if (block.setPointerCapture) block.setPointerCapture(e.pointerId);
         const timeEl = $('.ev-time', block);
 
         block.onpointermove = (m) => {
           const dx = m.clientX - x0, dy = m.clientY - y0;
           if (!moved && Math.abs(dy) < 4 && Math.abs(dx) < 6) return;
+          if (!moved && mode === 'move') startItemDrag('event');
           moved = true;
           block.classList.add('dragging');
+          // 화면 아래 삭제 칸이나 할 일 목록 위에 있는지
+          if (mode === 'move') {
+            const tp = $('.panel-tasks');
+            target = inRect(dropZone(), m.clientX, m.clientY) ? 'trash' : inRect(tp, m.clientX, m.clientY) ? 'task' : null;
+            dropZone().classList.toggle('over', target === 'trash');
+            if (tp) tp.classList.toggle('over', target === 'task');
+            block.classList.toggle('to-remove', !!target);
+          }
           const d = Math.round(dy / HOUR_PX * 60 / SNAP) * SNAP;
           if (mode === 'move') {
             ns = clamp(s0 + d, 0, 24 * 60 - (e0 - s0));
@@ -948,10 +1080,19 @@
           block.style.height = `${Math.max((ne - ns) / 60 * HOUR_PX, 20) - 2}px`;
           if (timeEl) timeEl.textContent = `${toHM(ns)}–${toHM(ne)}`;
         };
+        block.onpointercancel = () => {
+          block.onpointermove = null; block.onpointerup = null; block.onpointercancel = null;
+          endItemDrag();
+          render();
+        };
         block.onpointerup = () => {
           block.onpointermove = null;
           block.onpointerup = null;
+          block.onpointercancel = null;
+          endItemDrag();
           if (!moved) { openEventModal(ev); return; }
+          if (target === 'trash') { render(); deleteEventByDrag(ev); return; }
+          if (target === 'task') { eventToTask(ev); return; }
           const newDate = dates[idx + dd];
           if (ns === s0 && ne === e0 && newDate === ev.date) { render(); return; }
           const changes = { date: newDate, start: toHM(ns), end: toHM(ne) };
@@ -1030,8 +1171,21 @@
       const prog = $('.sub-prog', li);
       if (prog) prog.onclick = () => { if (ui.openTasks.has(id)) ui.openTasks.delete(id); else ui.openTasks.add(id); render(); };
       $('.x', li).onclick = () => mutate('할 일을 삭제했습니다', (s) => { s.tasks = s.tasks.filter((t) => t.id !== id); });
-      li.ondragstart = (e) => { e.dataTransfer.setData('text/task', id); e.dataTransfer.effectAllowed = 'move'; };
+      li.ondragstart = (e) => { e.dataTransfer.setData('text/task', id); e.dataTransfer.effectAllowed = 'move'; startItemDrag('task'); };
+      li.ondragend = endItemDrag;
     }
+    // 달력의 일정을 할 일 목록에 놓으면 할 일로 바뀜
+    el.ondragover = (e) => { if (e.dataTransfer.types.includes('text/event')) { e.preventDefault(); el.classList.add('over'); } };
+    el.ondragleave = (e) => { if (!el.contains(e.relatedTarget)) el.classList.remove('over'); };
+    el.ondrop = (e) => {
+      const raw = e.dataTransfer.getData('text/event');
+      if (!raw) return;
+      e.preventDefault();
+      endItemDrag();
+      const d = JSON.parse(raw);
+      const inst = instOf(d.id, d.occ);
+      if (inst) eventToTask(inst);
+    };
     for (const row of $$('.sub-row', el)) {
       $('input', row).onchange = (e) => mutate(null, (s) => {
         const t = findTask(s, row.dataset.task);
@@ -1492,7 +1646,7 @@
         mutate('할 일을 종일 일정으로 바꿨습니다', (s) => {
           s.tasks = s.tasks.filter((x) => x.id !== task.id);
           s.events.push({ id: uid(), title: d.title, date, start: null, end: null, location: '', color: COLORS[1], memo: d.memo || '', props: d.props || {} });
-        });
+        }, { noTrash: true });
         goDate(date);
       };
       m.onkeydown = (e) => {
@@ -1637,7 +1791,11 @@
         <b>마우스</b><br>
         타임라인 일정 끌기 → 시간 이동 · 아래 가장자리 끌기 → 길이 조절<br>
         타임라인 빈 곳 더블클릭 → 새 일정 · 달력 날짜 더블클릭 → 새 일정<br>
-        할 일을 타임라인/달력으로 끌기 → 일정으로 만들기 / 날짜 정하기
+        타임라인 빈 곳을 위아래로 끌기 → 그 시간 범위로 새 일정<br>
+        할 일을 타임라인/달력으로 끌기 → 일정으로 만들기 / 날짜 정하기<br>
+        달력의 일정 끌기 → 다른 날로 옮기기<br>
+        일정·할 일을 화면 아래 🗑 칸으로 끌기 → 삭제 (휴지통에서 복구)<br>
+        일정을 할 일 목록으로 끌기 → 할 일로 바꾸기
       </div>
       <div class="modal-actions"><span class="spacer"></span><button class="btn primary" data-act="close">닫기</button></div>`,
     (m) => { $('[data-act="close"]', m).onclick = closeModal; });
