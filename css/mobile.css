@@ -328,3 +328,29 @@ body.m-dragging .m-toast { opacity: 0; pointer-events: none; }
 .m-ghost.cancel small { color: #e03131; }
 .m-ghost.going-home { transition: transform .25s ease, opacity .25s ease; opacity: .5; }
 .t-parsed { margin: -4px 0 4px; font-size: 12px; color: var(--accent); font-weight: 700; }
+
+/* ───────── 날짜 고르기 (위쪽 날짜 누르면) ───────── */
+.m-title .caret { font-size: 12px; color: var(--muted); margin-left: 4px; vertical-align: 3px; }
+.m-title:active { opacity: .6; }
+.dp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.dp-head h2 { margin: 0; font-size: 18px; }
+.dp-nav { width: 44px; height: 44px; border-radius: 12px; font-size: 24px; color: var(--muted); }
+.dp-nav:active { background: var(--accent-weak); }
+.dp-wd, .dp-grid { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; }
+.dp-wd span { font-size: 12px; color: var(--muted); padding: 4px 0; }
+.dp-wd .sun, .dp-d.sun { color: #e03131; }
+.dp-wd .sat, .dp-d.sat { color: #1c7ed6; }
+.dp-grid { gap: 2px; }
+.dp-d { position: relative; height: 46px; border-radius: 12px; font-size: 16px; font-weight: 600; color: var(--text); }
+.dp-d.other { opacity: .35; }
+.dp-d.today { box-shadow: inset 0 0 0 2px var(--accent); }
+.dp-d.on { background: var(--accent); color: #fff !important; }
+.dp-d.has::after { content: ''; position: absolute; left: 50%; bottom: 6px; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: var(--accent); }
+.dp-d.on.has::after { background: #fff; }
+.dp-d:active { background: var(--accent-weak); }
+.dp-months { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 6px 0 4px; }
+.dp-m { position: relative; height: 58px; border-radius: 14px; background: var(--bg); font-size: 16px; font-weight: 700; color: var(--text); }
+.dp-m small { position: absolute; top: 6px; right: 8px; font-size: 11px; font-weight: 700; color: var(--accent); }
+.dp-m.today { box-shadow: inset 0 0 0 2px var(--accent); }
+.dp-m.on { background: var(--accent); color: #fff; }
+.dp-m.on small { color: #fff; }

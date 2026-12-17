@@ -210,10 +210,10 @@
     const today = todayStr();
     if (ui.tab === 'day') {
       const rel = relKo(ui.date);
-      title.innerHTML = `${esc(formatDateKo(ui.date))}${rel ? ` <span class="rel">${rel}</span>` : ''}`;
+      title.innerHTML = `${esc(formatDateKo(ui.date))}<span class="caret" aria-hidden="true">▾</span>${rel ? ` <span class="rel">${rel}</span>` : ''}`;
     } else if (ui.tab === 'month') {
       const [y, m] = ui.month.split('-').map(Number);
-      title.textContent = `${y}년 ${m}월`;
+      title.innerHTML = `${y}년 ${m}월<span class="caret" aria-hidden="true">▾</span>`;
     } else title.textContent = ui.tab === 'tasks' ? '할 일' : '더보기';
     $('#m-today').hidden = !(ui.tab === 'day' || ui.tab === 'month') || (ui.date === today && ui.month === today.slice(0, 7));
     $('#m-quick').hidden = ui.tab === 'more';
@@ -414,6 +414,97 @@
       $('.ag-title', r).onclick = () => { const t = findTask(state, r.dataset.task); if (t) openTaskSheet(t); };
     }
   }
+  /* ───────── 날짜 고르기 (위쪽 날짜를 누르면) ───────── */
+  function openDatePicker() {
+    let view = ui.date.slice(0, 7);
+    openSheet('<div class="dp"></div>', (m) => {
+      const box = $('.dp', m);
+      const draw = () => {
+        const [y, mo] = view.split('-').map(Number);
+        const ws = state.settings.weekStart;
+        const first = new Date(y, mo - 1, 1);
+        const lead = (first.getDay() - ws + 7) % 7;
+        const start = addDays(first, -lead);
+        const weeks = Math.ceil((lead + new Date(y, mo, 0).getDate()) / 7);
+        const today = todayStr();
+        let cells = '';
+        for (let i = 0; i < weeks * 7; i++) {
+          const d = addDays(start, i);
+          const ds = ymd(d);
+          const has = eventsOn(ds).length || state.tasks.some((t) => t.date === ds && !t.done);
+          const hol = holidayOf(ds);
+          const cls = ['dp-d', d.getMonth() !== mo - 1 ? 'other' : '', ds === today ? 'today' : '', ds === ui.date ? 'on' : '',
+            d.getDay() === 0 || hol ? 'sun' : d.getDay() === 6 ? 'sat' : '', has ? 'has' : ''].join(' ');
+          cells += `<button class="${cls}" data-date="${ds}" aria-label="${formatDateKo(ds)}">${d.getDate()}</button>`;
+        }
+        const heads = [0, 1, 2, 3, 4, 5, 6].map((k) => (k + ws) % 7).map((w) => `<span class="${w === 0 ? 'sun' : w === 6 ? 'sat' : ''}">${WD_NAMES[w]}</span>`).join('');
+        box.innerHTML = `
+          <div class="dp-head">
+            <button class="dp-nav" data-m="-1" aria-label="이전 달">‹</button>
+            <h2>${y}년 ${mo}월</h2>
+            <button class="dp-nav" data-m="1" aria-label="다음 달">›</button>
+          </div>
+          <div class="dp-wd">${heads}</div>
+          <div class="dp-grid">${cells}</div>
+          <div class="sheet-actions"><button class="btn ghost" data-pick="${todayStr()}">오늘로</button><span class="sp"></span><button class="btn ghost" data-close>닫기</button></div>`;
+        for (const b of $$('.dp-nav', box)) b.onclick = () => { view = ymd(new Date(y, mo - 1 + +b.dataset.m, 1)).slice(0, 7); draw(); };
+        for (const b of $$('[data-date], [data-pick]', box)) b.onclick = () => {
+          closeSheet();
+          setDate(b.dataset.date || b.dataset.pick);
+          render();
+        };
+        const cl = $('[data-close]', box);
+        if (cl) cl.onclick = () => closeSheet();
+      };
+      draw();
+      // 달력 안에서 좌우로 밀면 이전/다음 달
+      let sx = null;
+      box.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; }, { passive: true });
+      box.addEventListener('touchend', (e) => {
+        if (sx === null) return;
+        const dx = e.changedTouches[0].clientX - sx;
+        sx = null;
+        if (Math.abs(dx) < 50) return;
+        const [y, mo] = view.split('-').map(Number);
+        view = ymd(new Date(y, mo - 1 + (dx < 0 ? 1 : -1), 1)).slice(0, 7);
+        draw();
+      });
+    });
+  }
+  function openMonthPicker() {
+    let year = +ui.month.slice(0, 4);
+    openSheet('<div class="dp"></div>', (m) => {
+      const box = $('.dp', m);
+      const draw = () => {
+        const nowM = todayStr().slice(0, 7);
+        const months = Array.from({ length: 12 }, (_, i) => {
+          const ym = `${year}-${String(i + 1).padStart(2, '0')}`;
+          const n = state.events.filter((e) => e.date && e.date.startsWith(ym)).length;
+          return `<button class="dp-m ${ym === ui.month ? 'on' : ''} ${ym === nowM ? 'today' : ''}" data-ym="${ym}">${i + 1}월${n ? `<small>${n}</small>` : ''}</button>`;
+        }).join('');
+        box.innerHTML = `
+          <div class="dp-head">
+            <button class="dp-nav" data-y="-1" aria-label="이전 해">‹</button>
+            <h2>${year}년</h2>
+            <button class="dp-nav" data-y="1" aria-label="다음 해">›</button>
+          </div>
+          <div class="dp-months">${months}</div>
+          <div class="sheet-actions"><button class="btn ghost" data-ym="${nowM}">이번 달로</button><span class="sp"></span><button class="btn ghost" data-close>닫기</button></div>`;
+        for (const b of $$('.dp-nav', box)) b.onclick = () => { year += +b.dataset.y; draw(); };
+        for (const b of $$('[data-ym]', box)) b.onclick = () => {
+          closeSheet();
+          const ym = b.dataset.ym;
+          ui.month = ym;
+          ui.date = ym === todayStr().slice(0, 7) ? todayStr() : `${ym}-01`;
+          ui.scrolledFor = null;
+          render();
+        };
+        $('[data-close]', box).onclick = () => closeSheet();
+      };
+      draw();
+    });
+  }
+
   function shiftMonth(n) {
     const [y, m] = ui.month.split('-').map(Number);
     const nm = ymd(new Date(y, m - 1 + n, 1)).slice(0, 7);
@@ -537,6 +628,7 @@
   function openSheet(html, init) {
     sheet.innerHTML = `<div class="grip"></div>${html}`;
     wrap.hidden = false;
+    $("#m-toast").hidden = true; // 아래 알림이 창을 가리지 않게
     sheetOpen = true;
     requestAnimationFrame(() => { if (sheetOpen) wrap.classList.add('show'); });
     // 안드로이드 뒤로 가기로 창을 닫을 수 있게 기록 하나 추가 (이미 있으면 그대로 씀)
@@ -1074,7 +1166,10 @@
   };
   const goToday = () => { setDate(todayStr()); render(); };
   $('#m-today').onclick = goToday;
-  $('#m-title').onclick = goToday;
+  $('#m-title').onclick = () => {
+    if (ui.tab === 'day') openDatePicker();
+    else if (ui.tab === 'month') openMonthPicker();
+  };
   $('#m-fab').onclick = () => {
     if (ui.tab === 'tasks') openTaskSheet({ date: null }, true);
     else openEventSheet({ date: ui.date, start: null }, true);
