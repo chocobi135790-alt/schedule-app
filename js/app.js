@@ -79,7 +79,7 @@
 
   function defaultSettings() {
     // smallHour: 숫자만 쓴 1~6시를 오전('am')/오후('pm')로, notify: 시작 몇 분 전 알림 (0=끔)
-    return { showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, theme: 'system', smallHour: 'am', notify: 10, nowLine: false };
+    return { showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, theme: 'system', smallHour: 'am', notify: 10, nowLine: false, ranges: [], rangeButtons: null, startRange: null, myLayouts: [] };
   }
 
   // 처음 여는 사람은 빈 상태로 시작 (예시는 Ctrl+K → "예시 데이터 넣기")
@@ -137,7 +137,7 @@
       if (!panels.find((p) => p.id === id)) panels.push({ id, width: 4, visible: true });
     }
     const tl = panels.find((p) => p.id === 'timeline');
-    if (![1, 3, 7].includes(tl.days)) tl.days = 1;
+    if (!(tl.days >= 1 && tl.days <= 14)) tl.days = 1;
     s.layout = { panels };
     return s;
   }
@@ -289,12 +289,15 @@
     return props;
   }
 
-  /* ───────── 템플릿 ───────── */
-  function applyTemplate(tid, date) {
+  /* ───────── 하루 루틴 (예전 이름: 템플릿) ───────── */
+  // skip: 넣지 않을 일정 번호 (겹치는 것 빼고 넣기)
+  function applyTemplate(tid, date, skip = []) {
     const tpl = state.templates.find((t) => t.id === tid);
     if (!tpl) return;
-    mutate(`"${tpl.name}"을 ${formatDateKo(date)}에 적용했습니다 (${tpl.items.length}개)`, (s) => {
-      for (const it of tpl.items) s.events.push(Object.assign(JSON.parse(JSON.stringify(it)), { id: uid(), date }));
+    const items = tpl.items.filter((_, i) => !skip.includes(i));
+    if (!items.length) { toast('넣을 일정이 없습니다'); return; }
+    mutate(`"${tpl.name}"을 ${formatDateKo(date)}에 넣었습니다 (${items.length}개)`, (s) => {
+      for (const it of items) s.events.push(Object.assign(JSON.parse(JSON.stringify(it)), { id: uid(), date }));
     });
   }
 
@@ -303,67 +306,146 @@
       title: e.title, start: e.start, end: e.end, location: e.location || '', color: e.color, memo: e.memo || '',
       props: JSON.parse(JSON.stringify(e.props || {})),
     }));
-    if (!items.length) { toast('이 날에는 시간이 정해진 일정이 없습니다'); return false; }
-    mutate(`"${name}" 템플릿을 저장했습니다 (${items.length}개)`, (s) => s.templates.push({ id: uid(), name, items }));
-    return true;
+    if (!items.length) { toast('이 날에는 시간이 정해진 일정이 없습니다'); return null; }
+    const id = uid();
+    mutate(`"${name}" 루틴을 저장했습니다 (${items.length}개)`, (s) => s.templates.push({ id, name, items }));
+    return id;
+  }
+
+  // 루틴 한 줄 그림: 6시~24시 막대 위에 일정
+  function routineBar(items) {
+    const pos = (hm) => clamp((toMin(hm) - 360) / (18 * 60) * 100, 0, 100);
+    return `<div class="rt-bar">${items.map((i) => {
+      const l = pos(i.start), r = pos(i.end || i.start);
+      return `<i style="left:${l}%;width:${Math.max(r - l, 2.5)}%;--c:${i.color || COLORS[0]}" title="${esc(`${i.start}–${i.end} ${i.title}`)}">${esc(i.title)}</i>`;
+    }).join('')}</div><div class="rt-hours"><span>6시</span><span>12시</span><span>18시</span><span>24시</span></div>`;
   }
 
   function templatesUI(box, onDone) {
+    let mode = null; // { kind: 'apply' | 'edit', id }
+    const shortD = (ds) => { const d = parseYmd(ds); return `${d.getMonth() + 1}월 ${d.getDate()}일`; };
+    const overlapsOf = (t, date) => {
+      const ex = timedOn(date);
+      return t.items.map((it) => ex.filter((e) => toMin(e.start) < toMin(it.end || it.start) && toMin(it.start) < toMin(e.end || e.start)));
+    };
     const draw = () => {
+      const date = ui.selectedDate;
       box.innerHTML = `
-        <div class="section-label">${formatDateKo(ui.selectedDate)}에 적용하기</div>
-        ${state.templates.map((t) => `
-          <div class="tpl-row" data-id="${t.id}">
-            <div class="tpl-main">
-              <input class="tpl-name" type="text" value="${esc(t.name)}" aria-label="템플릿 이름">
-              <div class="tpl-sum">${t.items.map((i) => `${esc(i.start)} ${esc(i.title)}`).join(' · ')}</div>
-            </div>
-            <button class="btn sm primary" data-act="apply">적용</button>
-            <button class="btn sm ghost danger" data-act="del" title="삭제">삭제</button>
-          </div>`).join('') || '<p class="muted-s">저장된 템플릿이 없습니다.</p>'}
-        <div class="section-label" style="margin-top:14px">선택한 날을 템플릿으로 저장</div>
-        <div class="tpl-save">
-          <input type="text" placeholder="템플릿 이름 (예: 월요일 루틴)" aria-label="새 템플릿 이름">
-          <button class="btn sm">저장</button>
+        <p class="rt-intro">자주 반복하는 하루를 저장해 두고, 다른 날에 한 번에 넣어요. 예: 평일 루틴, 주말 루틴</p>
+        ${state.templates.map((t) => {
+          const open = mode && mode.id === t.id ? mode.kind : '';
+          let extra = '';
+          if (open === 'apply') {
+            const ov = overlapsOf(t, date);
+            const n = ov.filter((x) => x.length).length;
+            extra = `<div class="rt-pop">
+              <b>${formatDateKo(date)}에 넣을까요?</b>
+              <ul>${t.items.map((it, i) => `<li class="${ov[i].length ? 'ov' : ''}">${esc(it.start)}–${esc(it.end)} ${esc(it.title)}${ov[i].length ? ` <span class="warn">⚠ "${esc(ov[i][0].title)}"와 겹쳐요</span>` : ''}</li>`).join('')}</ul>
+              ${n ? `<label class="check"><input type="checkbox" name="skip" checked> 겹치는 ${n}개는 빼고 넣기</label>` : ''}
+              <div class="rt-btns"><button class="btn sm" data-act="cancel">취소</button><button class="btn sm primary" data-act="do-apply">넣기</button></div>
+            </div>`;
+          } else if (open === 'edit') {
+            extra = `<div class="rt-pop">
+              <label class="field"><span>루틴 이름</span><input type="text" name="rname" value="${esc(t.name)}"></label>
+              <div class="rt-items">${t.items.map((it, i) => `<div class="rt-item" data-i="${i}">
+                <input type="time" name="s" value="${esc(it.start)}" aria-label="시작"><span>–</span><input type="time" name="e" value="${esc(it.end)}" aria-label="끝">
+                <input type="text" name="t" value="${esc(it.title)}" aria-label="제목"><button class="ox" data-act="rm" title="빼기" aria-label="빼기">×</button></div>`).join('')}</div>
+              <button class="btn sm ghost" data-act="add-item">＋ 일정 하나 더</button>
+              <div class="rt-btns"><button class="btn sm" data-act="cancel">취소</button><button class="btn sm primary" data-act="save-edit">저장</button></div>
+            </div>`;
+          }
+          return `<div class="rt-card" data-id="${t.id}">
+            <div class="rt-head"><b>${esc(t.name)}</b><span class="muted-s">일정 ${t.items.length}개</span><span class="spacer"></span>
+              <button class="btn sm primary" data-act="apply">${shortD(date)}에 넣기…</button>
+              <button class="btn sm" data-act="edit">고치기</button>
+              <button class="btn sm ghost danger" data-act="del">삭제</button></div>
+            ${routineBar(t.items)}
+            ${extra}
+          </div>`;
+        }).join('') || '<p class="muted-s">아직 루틴이 없어요. 아래에서 만들어 보세요.</p>'}
+        <div class="rt-new">
+          <button class="btn sm" data-act="save-day">＋ ${shortD(date)} 시간표를 루틴으로 저장</button>
+          <button class="btn sm" data-act="blank">＋ 빈 루틴 만들기</button>
         </div>`;
-      for (const row of $$('.tpl-row', box)) {
-        const id = row.dataset.id;
-        $('[data-act="apply"]', row).onclick = () => { applyTemplate(id, ui.selectedDate); onDone && onDone(); };
-        $('[data-act="del"]', row).onclick = () => { mutate('템플릿을 삭제했습니다', (s) => { s.templates = s.templates.filter((t) => t.id !== id); }); draw(); };
-        $('.tpl-name', row).onchange = (e) => {
-          const name = e.target.value.trim();
-          if (name) mutate(null, (s) => { const t = s.templates.find((x) => x.id === id); if (t) t.name = name; });
+
+      for (const card of $$('.rt-card', box)) {
+        const id = card.dataset.id;
+        const t = state.templates.find((x) => x.id === id);
+        $('[data-act="apply"]', card).onclick = () => { mode = { kind: 'apply', id }; draw(); };
+        $('[data-act="edit"]', card).onclick = () => { mode = { kind: 'edit', id }; draw(); };
+        $('[data-act="del"]', card).onclick = () => { mutate(`"${t.name}" 루틴을 삭제했습니다`, (s) => { s.templates = s.templates.filter((x) => x.id !== id); }); mode = null; draw(); };
+        const cancel = $('[data-act="cancel"]', card);
+        if (cancel) cancel.onclick = () => { mode = null; draw(); };
+        const doApply = $('[data-act="do-apply"]', card);
+        if (doApply) doApply.onclick = () => {
+          const skipBox = $('[name="skip"]', card);
+          const ov = overlapsOf(t, ui.selectedDate);
+          const skip = skipBox && skipBox.checked ? ov.map((x, i) => (x.length ? i : -1)).filter((i) => i >= 0) : [];
+          applyTemplate(id, ui.selectedDate, skip);
+          mode = null;
+          if (onDone) onDone(); else draw();
+        };
+        const readItems = () => $$('.rt-item', card).map((row) => {
+          const i = +row.dataset.i;
+          const base = t.items[i] || { color: COLORS[(i + 1) % COLORS.length], location: '', memo: '', props: {} };
+          const s0 = $('[name="s"]', row).value || '09:00';
+          let e0 = $('[name="e"]', row).value || '';
+          if (!e0 || toMin(e0) <= toMin(s0)) e0 = toHM(Math.min(toMin(s0) + 60, 24 * 60 - 1));
+          return Object.assign({}, base, { start: s0, end: e0, title: $('[name="t"]', row).value.trim() || '일정' });
+        });
+        const addItem = $('[data-act="add-item"]', card);
+        if (addItem) addItem.onclick = () => {
+          const items = readItems();
+          const last = items[items.length - 1];
+          const st0 = last ? Math.min(toMin(last.end), 23 * 60) : 9 * 60;
+          mutate(null, (s) => { const x = s.templates.find((y) => y.id === id); x.items = items.concat([{ title: '새 일정', start: toHM(st0), end: toHM(Math.min(st0 + 60, 24 * 60 - 1)), color: COLORS[items.length % COLORS.length], location: '', memo: '', props: {} }]); });
+          draw();
+        };
+        for (const rm of $$('[data-act="rm"]', card)) rm.onclick = () => {
+          const i = +rm.closest('.rt-item').dataset.i;
+          const items = readItems().filter((_, j) => j !== i);
+          mutate(null, (s) => { const x = s.templates.find((y) => y.id === id); x.items = items; });
+          draw();
+        };
+        const saveEdit = $('[data-act="save-edit"]', card);
+        if (saveEdit) saveEdit.onclick = () => {
+          const items = readItems().sort((a, b) => toMin(a.start) - toMin(b.start));
+          const name = $('[name="rname"]', card).value.trim() || t.name;
+          mutate(`"${name}" 루틴을 고쳤습니다`, (s) => { const x = s.templates.find((y) => y.id === id); x.items = items; x.name = name; });
+          mode = null; draw();
         };
       }
-      const inp = $('.tpl-save input', box);
-      const doSave = () => {
-        const name = inp.value.trim() || `${formatDateKo(ui.selectedDate)} 루틴`;
-        if (saveDayAsTemplate(ui.selectedDate, name)) draw();
+      $('[data-act="save-day"]', box).onclick = () => {
+        const id = saveDayAsTemplate(ui.selectedDate, `${shortD(ui.selectedDate)} 루틴`);
+        if (id) { mode = { kind: 'edit', id }; draw(); }
       };
-      $('.tpl-save button', box).onclick = doSave;
-      inp.onkeydown = (e) => { if (e.key === 'Enter' && !isComposing(e)) { e.preventDefault(); e.stopPropagation(); doSave(); } };
+      $('[data-act="blank"]', box).onclick = () => {
+        const id = uid();
+        mutate('새 루틴을 만들었습니다', (s) => s.templates.push({ id, name: '새 루틴', items: [{ title: '아침 운동', start: '07:00', end: '08:00', color: COLORS[1], location: '', memo: '', props: {} }] }));
+        mode = { kind: 'edit', id }; draw();
+      };
     };
     draw();
   }
 
   function openTemplates() {
-    openModal('<h3>하루 템플릿</h3><div class="tpl-box"></div><div class="modal-actions"><span class="spacer"></span><button class="btn" data-act="close">닫기</button></div>', (m) => {
+    openModal('<h3>🗓 하루 루틴</h3><div class="tpl-box"></div><div class="modal-actions"><span class="spacer"></span><button class="btn" data-act="close">닫기</button></div>', (m) => {
+      m.classList.add('wide');
       templatesUI($('.tpl-box', m), closeModal);
       $('[data-act="close"]', m).onclick = closeModal;
-    });
+    }, { focus: false });
   }
 
   /* ───────── 설정 ───────── */
-  const SETTINGS_TABS = { props: '항목', templates: '템플릿', display: '표시·알림', data: '백업·동기화', ai: 'AI 연결' };
 
   function propsUI(box) {
     const draw = () => {
       box.innerHTML = `
-        <p class="muted-s" style="margin-top:0">일정과 할 일에 붙일 항목을 마음대로 만드세요. 예: 태그, 우선순위, 상태, 준비물, 함께하는 사람</p>
+        <p class="muted-s" style="margin-top:0">일정과 할 일에 붙일 분류를 마음대로 만드세요. 예: 태그, 중요도, 상태, 준비물, 함께하는 사람</p>
         ${state.props.map((p, i) => `
           <div class="prop-card" data-i="${i}">
             <div class="prop-head">
-              <input class="pname" type="text" value="${esc(p.name)}" aria-label="항목 이름">
+              <input class="pname" type="text" value="${esc(p.name)}" aria-label="분류 이름">
               <select class="ptype" aria-label="종류">${Object.entries(PROP_TYPES).map(([k, v]) => `<option value="${k}" ${k === p.type ? 'selected' : ''}>${v}</option>`).join('')}</select>
               <button class="nav-btn" data-mv="-1" ${i === 0 ? 'disabled' : ''} title="위로">↑</button>
               <button class="nav-btn" data-mv="1" ${i === state.props.length - 1 ? 'disabled' : ''} title="아래로">↓</button>
@@ -380,7 +462,7 @@
                 <button class="btn sm ghost" data-act="addopt">+ 선택지</button>
               </div>` : ''}
           </div>`).join('')}
-        <button class="btn sm" data-act="addprop">+ 항목 추가</button>`;
+        <button class="btn sm" data-act="addprop">＋ 분류 추가</button>`;
 
       const change = (label, fn) => { mutate(label, fn); draw(); };
       for (const card of $$('.prop-card', box)) {
@@ -416,145 +498,347 @@
     draw();
   }
 
-  function displayUI(box) {
+  // 설정: 왼쪽 목록 + 오른쪽 한 줄씩 (이름·설명 왼쪽, 고르는 것 오른쪽)
+  const SETTINGS_PAGES = [
+    ['fav', '⭐', '자주 쓰는 것', '가장 많이 바꾸는 설정만 모았어요'],
+    ['screen', '🎨', '화면', '밝기, 시간표 기간, 화면 배치'],
+    ['date', '🕒', '날짜·시간', '공휴일, 음력, 한 주의 시작, "3시"의 뜻'],
+    ['notify', '🔔', '알림', '일정이 시작하기 전에 알려 줘요'],
+    ['props', '🏷', '내 분류', '일정·할 일에 붙이는 꼬리표예요. 예: 업무·개인, 중요도'],
+    ['routines', '🗓', '하루 루틴', '자주 반복하는 하루를 저장해 두고 한 번에 넣어요'],
+    ['data', '💾', '저장·같이 쓰기', '파일로 저장, 폰·PC 같이 쓰기, 다른 캘린더와 주고받기'],
+    ['ai', '✨', 'AI', 'AI 도우미를 어떻게 쓸지 정해요'],
+  ];
+  const SETTINGS_ALIAS = { display: 'date', templates: 'routines' };
+  const PAGE_ROWS = {
+    fav: ['theme', 'smallHour', 'notify', 'startRange', 'aiMode'],
+    screen: ['theme', 'rangeBtns', 'startRange', 'layout', 'dayStartHour', 'nowLine'],
+    date: ['showHolidays', 'lunar', 'weekStart', 'smallHour'],
+    notify: ['notify', 'notifyPerm'],
+  };
+  // 찾기용: 줄 이름과 비슷한 말
+  const ROW_META = {
+    theme: ['화면 밝기', '어둡게 다크 모드 테마 밝게'],
+    smallHour: ['"3시"라고만 쓰면', '오전 오후 1~6시 빠른 입력'],
+    notify: ['일정 시작 전 알림', '알림 미리'],
+    startRange: ['처음 켤 때 시간표 기간', '시작 하루 주 기간'],
+    aiMode: ['AI 쓰는 방법', '무료 ChatGPT 키 Claude'],
+    rangeBtns: ['기간 버튼 고르기·만들기', '하루 3일 주 평일 2주 보기'],
+    layout: ['화면 배치', '패널 순서 너비 달력 시간표 할 일'],
+    dayStartHour: ['시간표를 열면 보이는 시각', '시작 시각 아침'],
+    nowLine: ['지금 시각 빨간 줄', '현재 시각 선'],
+    showHolidays: ['공휴일 보이기', '대체공휴일 빨간 날'],
+    lunar: ['음력 날짜', '음력 1일 15일'],
+    weekStart: ['한 주는 무슨 요일부터', '일요일 월요일 주 시작'],
+    notifyPerm: ['컴퓨터 알림', '알림 허용 권한'],
+  };
+  const PAGE_WORDS = {
+    props: '태그 우선순위 중요도 항목 꼬리표 분류',
+    routines: '루틴 템플릿 하루 반복 저장 넣기',
+    data: '백업 저장 파일 동기화 같이 폰 휴대폰 GitHub 토큰 ics 구글 네이버 캘린더 휴지통 되살리기',
+    ai: 'AI 키 Claude ChatGPT Gemini 무료 브리핑 모델',
+  };
+
+  const sRow = (key, label, desc, control) => `<div class="s-row" data-row="${key}"><div class="s-txt"><b>${label}</b>${desc ? `<small>${desc}</small>` : ''}</div><div class="s-ctl">${control}</div></div>`;
+  const sSel = (name, opts, val) => `<span class="s-select"><select name="${name}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(val) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></span>`;
+  const sTog = (name, on) => `<label class="s-toggle"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}><span></span></label>`;
+
+  function rowHTML(key) {
     const st = state.settings;
-    box.innerHTML = `
-      <label class="check"><input type="checkbox" name="showHolidays" ${st.showHolidays ? 'checked' : ''}> 한국 공휴일·대체공휴일 표시</label>
-      <label class="field"><span>음력 표시</span>
-        <select name="lunar">
-          <option value="off" ${st.lunar === 'off' ? 'selected' : ''}>표시 안 함</option>
-          <option value="some" ${st.lunar === 'some' ? 'selected' : ''}>음력 1일·15일만</option>
-          <option value="all" ${st.lunar === 'all' ? 'selected' : ''}>매일</option>
-        </select>
-        ${K.supportsLunar ? '' : '<span class="muted-s">이 브라우저는 음력 계산을 지원하지 않습니다</span>'}
-      </label>
-      <label class="field"><span>한 주의 시작</span>
-        <select name="weekStart">
-          <option value="0" ${st.weekStart === 0 ? 'selected' : ''}>일요일</option>
-          <option value="1" ${st.weekStart === 1 ? 'selected' : ''}>월요일</option>
-        </select>
-      </label>
-      <label class="check"><input type="checkbox" name="nowLine" ${st.nowLine ? 'checked' : ''}> 타임라인에 현재 시각 선(빨간 줄) 표시</label>
-      <label class="field"><span>타임라인을 열 때 보이는 시각</span>
-        <select name="dayStartHour">${[5, 6, 7, 8, 9, 10].map((h) => `<option value="${h}" ${st.dayStartHour === h ? 'selected' : ''}>${h}시부터</option>`).join('')}</select>
-      </label>
-      <label class="field"><span>화면 테마</span>
-        <select name="theme">
-          <option value="system" ${st.theme === 'system' ? 'selected' : ''}>컴퓨터 설정 따르기</option>
-          <option value="light" ${st.theme === 'light' ? 'selected' : ''}>밝게</option>
-          <option value="dark" ${st.theme === 'dark' ? 'selected' : ''}>어둡게 (다크 모드)</option>
-        </select>
-      </label>
-      <label class="field"><span>빠른 입력에서 숫자만 쓴 1~6시 ("3시 기상", "3시 회의")</span>
-        <select name="smallHour">
-          <option value="am" ${st.smallHour === 'am' ? 'selected' : ''}>오전으로 (3시 → 03:00)</option>
-          <option value="pm" ${st.smallHour === 'pm' ? 'selected' : ''}>오후로 (3시 → 15:00)</option>
-        </select>
-      </label>
-      <label class="field"><span>일정 시작 전 알림</span>
-        <select name="notify">${[[0, '알리지 않음'], [5, '5분 전'], [10, '10분 전'], [15, '15분 전'], [30, '30분 전'], [60, '1시간 전']]
-          .map(([v, l]) => `<option value="${v}" ${st.notify === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-      </label>
-      <div class="notify-perm muted-s"></div>`;
-    const f = (n) => $(`[name="${n}"]`, box);
-    f('theme').onchange = (e) => { mutate(null, (s) => { s.settings.theme = e.target.value; }); applyTheme(); };
-    f('smallHour').onchange = (e) => mutate(null, (s) => { s.settings.smallHour = e.target.value; });
-    const permBox = $('.notify-perm', box);
-    const drawPerm = () => {
-      if (!('Notification' in window)) { permBox.textContent = '이 브라우저는 알림을 지원하지 않아 화면 안 알림만 표시됩니다.'; return; }
-      const p = Notification.permission;
-      permBox.innerHTML = p === 'granted' ? '컴퓨터 알림 허용됨 ✓ (이 앱이 열려 있을 때 알립니다)'
-        : p === 'denied' ? '브라우저에서 알림이 차단되어 화면 안 알림만 표시됩니다. 주소창 왼쪽 자물쇠에서 허용할 수 있습니다.'
-          : '<button class="btn sm" data-act="perm">컴퓨터 알림 허용하기</button> 허용하지 않으면 화면 안에서만 알립니다.';
-      const b = $('[data-act="perm"]', permBox);
-      if (b) b.onclick = async () => { try { await Notification.requestPermission(); } catch (e) { /* 무시 */ } drawPerm(); };
-    };
-    drawPerm();
-    f('notify').onchange = (e) => mutate(null, (s) => { s.settings.notify = +e.target.value; });
-    f('nowLine').onchange = (e) => mutate(null, (s) => { s.settings.nowLine = e.target.checked; });
-    f('showHolidays').onchange = (e) => mutate(null, (s) => { s.settings.showHolidays = e.target.checked; });
-    f('lunar').onchange = (e) => mutate(null, (s) => { s.settings.lunar = e.target.value; });
-    f('weekStart').onchange = (e) => mutate(null, (s) => { s.settings.weekStart = +e.target.value; });
-    f('dayStartHour').onchange = (e) => { ui.tlScroll = null; mutate(null, (s) => { s.settings.dayStartHour = +e.target.value; }); };
+    const ai = window.ScheduleAI && window.ScheduleAI.getMode ? window.ScheduleAI.getMode() : 'free';
+    switch (key) {
+      case 'theme': return sRow(key, '화면 밝기', '어두운 화면은 밤에 눈이 편해요', sSel('theme', [['system', '컴퓨터 따라'], ['light', '밝게'], ['dark', '어둡게']], st.theme));
+      case 'smallHour': return sRow(key, '"3시"라고만 쓰면', '빠른 입력에서 오전·오후 없이 1~6시를 쓸 때예요. 예: "3시 회의"', sSel('smallHour', [['pm', '오후 3시 (15:00)'], ['am', '새벽 3시 (03:00)']], st.smallHour));
+      case 'notify': return sRow(key, '일정 시작 전 알림', '이 앱이 열려 있을 때 알려 줘요', sSel('notify', [[0, '알리지 않음'], [5, '5분 전'], [10, '10분 전'], [15, '15분 전'], [30, '30분 전'], [60, '1시간 전']], st.notify));
+      case 'startRange': return sRow(key, '처음 켤 때 시간표 기간', '"나의 일정"을 눌러 처음 화면으로 갈 때도 이 기간으로 열려요', sSel('startRange', [['', '마지막에 보던 그대로'], ...allRanges().map((r) => [r.id, r.name])], st.startRange || ''));
+      case 'aiMode': return sRow(key, 'AI 쓰는 방법', '무료: ChatGPT 같은 AI 사이트를 열어 물어봐요 · 앱 안에서: Claude 키가 있으면 여기서 바로 답하고 일정도 넣어 줘요', sSel('aiMode', [['free', '무료로 (AI 사이트 열기)'], ['key', '앱 안에서 바로 (키 필요)']], ai));
+      case 'rangeBtns': return sRow(key, '기간 버튼 고르기·만들기', `지금 버튼: ${rangeButtons().map((r) => esc(r.name)).join(' · ')}`, '<button class="btn sm" data-go="ranges">열기</button>');
+      case 'layout': return sRow(key, '화면 배치', '달력·시간표·할 일 칸의 순서와 너비', '<button class="btn sm" data-go="layout">열기</button>');
+      case 'dayStartHour': return sRow(key, '시간표를 열면 보이는 시각', '', sSel('dayStartHour', [5, 6, 7, 8, 9, 10].map((h) => [h, `${h}시부터`]), st.dayStartHour));
+      case 'nowLine': return sRow(key, '지금 시각 빨간 줄', '시간표에 현재 시각을 선으로 보여 줘요', sTog('nowLine', st.nowLine));
+      case 'showHolidays': return sRow(key, '공휴일 보이기', '대체공휴일도 빨간 날로 보여요', sTog('showHolidays', st.showHolidays));
+      case 'lunar': return sRow(key, '음력 날짜', K.supportsLunar ? '달력 날짜 옆에 작게 보여요' : '이 브라우저는 음력 계산을 지원하지 않아요', sSel('lunar', [['off', '보이지 않기'], ['some', '1일·15일만'], ['all', '매일']], st.lunar));
+      case 'weekStart': return sRow(key, '한 주는 무슨 요일부터', '달력과 "주" 기간에 적용돼요', sSel('weekStart', [[0, '일요일'], [1, '월요일']], st.weekStart));
+      case 'notifyPerm': {
+        let desc = '', ctl = '';
+        if (!('Notification' in window)) desc = '이 브라우저는 컴퓨터 알림을 지원하지 않아 화면 안에서만 알려요';
+        else if (Notification.permission === 'granted') { desc = '허용됨 — 다른 창을 보고 있어도 알려요'; ctl = '<span class="s-ok">✓ 허용됨</span>'; }
+        else if (Notification.permission === 'denied') desc = '브라우저에서 막혀 있어요. 주소창 왼쪽 자물쇠에서 허용할 수 있어요';
+        else { desc = '허용하면 다른 창을 보고 있어도 알려요'; ctl = '<button class="btn sm" data-go="perm">허용하기</button>'; }
+        return sRow(key, '컴퓨터 알림', desc, ctl);
+      }
+      default: return '';
+    }
   }
 
-  const SETTINGS_RENDER = { props: propsUI, templates: (box) => templatesUI(box, closeModal), display: displayUI, data: dataUI, ai: (box) => window.ScheduleAI.settingsUI(box) };
-
-  /* 설정 → 백업·동기화 */
-  function dataUI(box) {
-    const c = syncCfg;
-    box.innerHTML = `
-      <div class="section-label">백업 (파일로 저장 · 불러오기)</div>
-      <div class="btn-row">
-        <button class="btn sm" data-act="export">백업 파일 저장</button>
-        <button class="btn sm" data-act="import">백업 파일 불러오기</button>
-        <button class="btn sm ghost" data-act="trash">휴지통 (${state.trash.length})</button>
-      </div>
-      <p class="muted-s">${lastBackupText()}</p>
-
-      <div class="section-label">다른 달력과 주고받기 (.ics)</div>
-      <div class="btn-row">
-        <button class="btn sm" data-act="ics-export">.ics로 내보내기</button>
-        <button class="btn sm" data-act="ics-import">.ics 가져오기</button>
-      </div>
-      <p class="muted-s">구글 캘린더: 설정 → 가져오기·내보내기에서 .ics를 받거나 올릴 수 있습니다. 네이버·애플 캘린더도 .ics를 지원합니다.</p>
-
-      <div class="section-label">기기 간 동기화 (GitHub 비공개 저장소)</div>
-      <p class="muted-s" style="margin-top:0">휴대폰과 PC가 같은 저장소의 파일 하나를 함께 씁니다. 비공개 저장소라 다른 사람은 볼 수 없습니다.
-        <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">토큰 만들기</a>: 저장소 하나만 고르고 Contents 권한을 "Read and write"로 주세요.</p>
-      <div class="field-row">
-        <label class="field"><span>저장소 (아이디/이름)</span><input type="text" name="repo" value="${esc(c.repo || '')}" placeholder="myname/schedule" spellcheck="false"></label>
-        <label class="field"><span>브랜치</span><input type="text" name="branch" value="${esc(c.branch || 'data')}" spellcheck="false"></label>
-      </div>
-      <label class="field"><span>GitHub 토큰 (이 브라우저에만 저장)</span><input type="password" name="token" value="${esc(c.token || '')}" placeholder="github_pat_..." autocomplete="off" spellcheck="false"></label>
-      <div class="modal-actions" style="margin-top:4px">
-        <button class="btn sm" data-act="sync-save">저장하고 동기화</button>
-        <button class="btn sm danger" data-act="sync-off" ${c.token ? '' : 'disabled'}>동기화 끄기</button>
-        <span class="sync-msg muted-s">${esc(syncStatus.text)}</span>
-      </div>`;
-    const f = (n) => $(`[name="${n}"]`, box);
-    $('[data-act="export"]', box).onclick = exportBackup;
-    $('[data-act="import"]', box).onclick = importBackup;
-    $('[data-act="trash"]', box).onclick = () => { closeModal(); openTrash(); };
-    $('[data-act="ics-export"]', box).onclick = exportICS;
-    $('[data-act="ics-import"]', box).onclick = importICS;
-    $('[data-act="sync-save"]', box).onclick = async () => {
-      const repo = f('repo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/$/, '');
-      if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !f('token').value.trim()) { $('.sync-msg', box).textContent = '저장소(아이디/이름)와 토큰을 입력해 주세요'; return; }
-      syncCfg = { repo, branch: f('branch').value.trim() || 'data', token: f('token').value.trim(), path: 'schedule.json' };
-      localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg));
-      $('.sync-msg', box).textContent = '확인 중…';
-      try {
-        const info = await S.GitHubStore(syncCfg).check();
-        if (!info.private) toast('주의: 공개 저장소입니다. 일정이 다른 사람에게 보일 수 있습니다');
-        await syncNow();
-      } catch (e) { setSyncStatus(`연결 실패: ${syncErrorText(e)}`, 'err'); }
-      $('.sync-msg', box).textContent = syncStatus.text;
-    };
-    $('[data-act="sync-off"]', box).onclick = () => {
-      syncCfg = {};
-      localStorage.removeItem(SYNC_KEY);
-      setSyncStatus('', 'off');
-      dataUI(box);
-    };
-  }
-
-  function openSettings(tab = 'props') {
-    openModal(`
-      <h3>설정</h3>
-      <div class="tabs">${Object.entries(SETTINGS_TABS).map(([k, v]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${v}</button>`).join('')}</div>
-      <div class="tab-body"></div>
-      <div class="modal-actions"><span class="spacer"></span><button class="btn primary" data-act="close">완료</button></div>`, (m) => {
-      m.classList.add('wide');
-      const body = $('.tab-body', m);
-      const show = (k) => {
-        $$('.tabs button', m).forEach((b) => b.classList.toggle('on', b.dataset.tab === k));
-        SETTINGS_RENDER[k](body);
+  function bindRows(box, redraw) {
+    const set = (fn) => mutate(null, fn);
+    const on = (name, fn) => { const el = $(`[name="${name}"]`, box); if (el) el.onchange = (e) => fn(e.target); };
+    on('theme', (t) => { set((s) => { s.settings.theme = t.value; }); applyTheme(); syncSame(box, 'theme', t.value); });
+    on('smallHour', (t) => { set((s) => { s.settings.smallHour = t.value; }); syncSame(box, 'smallHour', t.value); });
+    on('notify', (t) => set((s) => { s.settings.notify = +t.value; }));
+    on('startRange', (t) => { set((s) => { s.settings.startRange = t.value || null; }); syncSame(box, 'startRange', t.value); });
+    on('aiMode', (t) => { if (window.ScheduleAI && window.ScheduleAI.setMode) window.ScheduleAI.setMode(t.value); });
+    on('dayStartHour', (t) => { ui.tlScroll = null; set((s) => { s.settings.dayStartHour = +t.value; }); });
+    on('nowLine', (t) => set((s) => { s.settings.nowLine = t.checked; }));
+    on('showHolidays', (t) => set((s) => { s.settings.showHolidays = t.checked; }));
+    on('lunar', (t) => set((s) => { s.settings.lunar = t.value; }));
+    on('weekStart', (t) => set((s) => { s.settings.weekStart = +t.value; }));
+    for (const b of $$('[data-go]', box)) {
+      b.onclick = async () => {
+        const go = b.dataset.go;
+        if (go === 'ranges') openRanges(() => openSettings('screen'));
+        else if (go === 'layout') openLayoutModal();
+        else if (go === 'perm') { try { await Notification.requestPermission(); } catch (e) { /* 무시 */ } redraw(); }
       };
-      for (const b of $$('.tabs button', m)) b.onclick = () => show(b.dataset.tab);
+    }
+  }
+  // 같은 설정이 한 화면에 두 번 있을 때 (자주 쓰는 것) 값 맞추기
+  function syncSame(box, name, v) { for (const el of $$(`[name="${name}"]`, box)) el.value = v; }
+
+  function rowsPage(box, key) {
+    const draw = () => {
+      box.innerHTML = `<div class="s-list">${PAGE_ROWS[key].map(rowHTML).join('')}</div>`;
+      bindRows(box, draw);
+    };
+    draw();
+  }
+
+  const SETTINGS_RENDER = {
+    fav: (b) => rowsPage(b, 'fav'), screen: (b) => rowsPage(b, 'screen'), date: (b) => rowsPage(b, 'date'), notify: (b) => rowsPage(b, 'notify'),
+    props: propsUI, routines: (box) => templatesUI(box, null), data: dataUI, ai: (box) => window.ScheduleAI.settingsUI(box),
+  };
+
+  /* 설정 → 저장·같이 쓰기: 하고 싶은 일 3가지 */
+  function dataUI(box) {
+    let step = 1;
+    const backupT = +localStorage.getItem(BACKUP_KEY) || 0;
+    const backupOld = !backupT || Date.now() - backupT > 14 * 86400000;
+    const draw = () => {
+      const c = syncCfg;
+      const connected = !!c.token;
+      box.innerHTML = `
+        <div class="d-card">
+          <span class="d-ic">💾</span>
+          <div class="d-main"><b>내 일정 파일로 저장해 두기</b>
+            <p>컴퓨터를 바꾸거나 브라우저 기록을 지워도 이 파일로 되살릴 수 있어요.</p>
+            <p class="${backupOld ? 'warn' : 'muted-s'}">${backupT ? lastBackupText() : '아직 한 번도 저장하지 않았어요'}${backupT && backupOld ? ' — 오래됐어요' : ''}</p>
+            <div class="btn-row"><button class="btn sm primary" data-act="export">지금 저장</button><button class="btn sm" data-act="import">저장한 파일 불러오기</button></div>
+          </div>
+        </div>
+        <div class="d-card">
+          <span class="d-ic">📱</span>
+          <div class="d-main"><b>폰과 PC에서 같이 쓰기</b>
+            ${connected ? `
+              <p>연결됨 ✓ <span class="muted-s">${esc(c.repo)} · ${esc(syncStatus.text || '')}</span></p>
+              <div class="btn-row"><button class="btn sm primary" data-act="sync-now">지금 맞추기</button><button class="btn sm danger" data-act="sync-off">연결 끊기</button></div>` : `
+              <p>한 번만 연결하면 어디서 고쳐도 같아져요. 무료 GitHub 계정의 비공개 저장소를 써요 (다른 사람은 못 봐요).</p>
+              <div class="wz-steps">${['무료 계정·저장소 만들기', '열쇠 만들기', '붙여넣고 연결'].map((t, i) => `<span class="${step === i + 1 ? 'on' : step > i + 1 ? 'done' : ''}">${i + 1}. ${t}</span>`).join('')}</div>
+              <div class="wz-body">${step === 1 ? `
+                <p>① GitHub에 가입(무료)하고 <b>새 저장소</b>를 만들어요. 이름은 아무거나 (예: <code>schedule</code>), <b>Private(비공개)</b>를 꼭 골라 주세요.</p>
+                <a class="btn sm" href="https://github.com/new" target="_blank" rel="noopener">GitHub에서 저장소 만들기 ↗</a>` : step === 2 ? `
+                <p>② 이 앱이 저장소에 일정을 쓸 수 있게 <b>열쇠(토큰)</b>를 만들어요.</p>
+                <ol class="wz-list"><li>아래 버튼으로 열쇠 만드는 화면 열기</li><li>Repository access → <b>Only select repositories</b> → 방금 만든 저장소</li><li>Permissions → <b>Contents</b> → <b>Read and write</b></li><li>맨 아래 <b>Generate token</b> → 나온 <code>github_pat_…</code> 복사</li></ol>
+                <a class="btn sm" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">열쇠 만드는 화면 열기 ↗</a>` : `
+                <p>③ 저장소 주소와 열쇠를 붙여넣어요. 열쇠는 이 브라우저에만 저장돼요.</p>
+                <label class="field"><span>저장소 주소</span><input type="text" name="repo" value="${esc(c.repo || '')}" placeholder="https://github.com/아이디/schedule" spellcheck="false"></label>
+                <label class="field"><span>열쇠 (토큰)</span><input type="password" name="token" value="" placeholder="github_pat_..." autocomplete="off" spellcheck="false"></label>
+                <details class="adv"><summary>직접 설정</summary><label class="field"><span>브랜치 (보통 그대로 두세요)</span><input type="text" name="branch" value="${esc(c.branch || 'data')}" spellcheck="false"></label></details>
+                <div class="btn-row"><button class="btn sm primary" data-act="sync-save">연결하기</button><span class="sync-msg muted-s"></span></div>`}
+              </div>
+              <div class="btn-row wz-nav">${step > 1 ? '<button class="btn sm ghost" data-act="prev">‹ 이전</button>' : ''}${step < 3 ? '<button class="btn sm" data-act="next">다음 ›</button>' : ''}</div>`}
+          </div>
+        </div>
+        <div class="d-card">
+          <span class="d-ic">📅</span>
+          <div class="d-main"><b>구글·네이버 캘린더와 주고받기</b>
+            <p>다른 캘린더의 일정을 가져오거나, 내 일정을 보내요. (캘린더 파일 .ics)</p>
+            <div class="btn-row"><button class="btn sm" data-act="ics-import">가져오기</button><button class="btn sm" data-act="ics-export">보내기</button></div>
+          </div>
+        </div>
+        <p class="d-foot"><button class="linklike" data-act="trash">🗑 지운 것 되살리기 (휴지통 ${state.trash.length}개)</button></p>`;
+      const a = (k, fn) => { const el = $(`[data-act="${k}"]`, box); if (el) el.onclick = fn; };
+      a('export', () => { exportBackup(); setTimeout(draw, 50); });
+      a('import', importBackup);
+      a('trash', () => { closeModal(); openTrash(); });
+      a('ics-export', exportICS);
+      a('ics-import', importICS);
+      a('prev', () => { step--; draw(); });
+      a('next', () => { step++; draw(); });
+      a('sync-now', async () => { await syncNow(); draw(); });
+      a('sync-off', () => { syncCfg = {}; localStorage.removeItem(SYNC_KEY); setSyncStatus('', 'off'); step = 1; draw(); });
+      a('sync-save', async () => {
+        const f = (n) => $(`[name="${n}"]`, box);
+        const repo = f('repo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/$/, '');
+        const msg = $('.sync-msg', box);
+        if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) { msg.textContent = '저장소 주소를 확인해 주세요 (예: https://github.com/아이디/schedule)'; return; }
+        if (!f('token').value.trim()) { msg.textContent = '열쇠(토큰)를 붙여넣어 주세요'; return; }
+        syncCfg = { repo, branch: f('branch').value.trim() || 'data', token: f('token').value.trim(), path: 'schedule.json' };
+        localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg));
+        msg.textContent = '확인 중…';
+        try {
+          const info = await S.GitHubStore(syncCfg).check();
+          if (!info.private) toast('주의: 공개 저장소입니다. 일정이 다른 사람에게 보일 수 있습니다');
+          await syncNow();
+          draw();
+        } catch (e) {
+          setSyncStatus(`연결 실패: ${syncErrorText(e)}`, 'err');
+          msg.textContent = syncStatus.text;
+        }
+      });
+    };
+    draw();
+  }
+
+  function openSettings(tab = 'fav') {
+    tab = SETTINGS_ALIAS[tab] || tab;
+    if (!SETTINGS_PAGES.some((p) => p[0] === tab)) tab = 'fav';
+    openModal(`
+      <div class="set-wrap">
+        <nav class="set-nav">
+          <input type="search" class="set-search" placeholder="🔍 설정 찾기" aria-label="설정 찾기">
+          ${SETTINGS_PAGES.map(([k, ic, name]) => `<button data-page="${k}"><span class="ic">${ic}</span>${name}</button>`).join('')}
+        </nav>
+        <div class="set-main">
+          <header class="set-head"><h2></h2><p></p></header>
+          <div class="set-body"></div>
+        </div>
+      </div>
+      <div class="modal-actions"><span class="spacer"></span><button class="btn primary" data-act="close">완료</button></div>`, (m) => {
+      m.classList.add('wide', 'settings-modal');
+      const body = $('.set-body', m);
+      const show = (k, flashRow) => {
+        const page = SETTINGS_PAGES.find((p) => p[0] === k);
+        $$('.set-nav [data-page]', m).forEach((b) => b.classList.toggle('on', b.dataset.page === k));
+        $('.set-head h2', m).textContent = `${page[1]} ${page[2]}`;
+        $('.set-head p', m).textContent = page[3];
+        SETTINGS_RENDER[k](body);
+        if (flashRow) {
+          const r = $(`[data-row="${flashRow}"]`, body);
+          if (r) { r.classList.add('flash'); r.scrollIntoView({ block: 'center' }); }
+        }
+      };
+      for (const b of $$('.set-nav [data-page]', m)) b.onclick = () => { $('.set-search', m).value = ''; show(b.dataset.page); };
+      // 설정 찾기: 맞는 줄·화면을 목록으로 → 누르면 그곳으로
+      $('.set-search', m).oninput = (e) => {
+        const q = e.target.value.trim().replace(/\s+/g, '');
+        if (!q) { show($('.set-nav .on', m) ? $('.set-nav .on', m).dataset.page : 'fav'); return; }
+        const hits = [];
+        for (const [k, ic, name] of SETTINGS_PAGES) {
+          if (k === 'fav') continue;
+          for (const r of PAGE_ROWS[k] || []) {
+            const [label, words] = ROW_META[r];
+            if ((label + words).replace(/\s+/g, '').includes(q)) hits.push([k, r, `${ic} ${name} › ${label}`]);
+          }
+          if ((name + (PAGE_WORDS[k] || '')).replace(/\s+/g, '').includes(q)) hits.push([k, '', `${ic} ${name}`]);
+        }
+        $$('.set-nav [data-page]', m).forEach((b) => b.classList.remove('on'));
+        $('.set-head h2', m).textContent = '🔍 찾은 설정';
+        $('.set-head p', m).textContent = hits.length ? '누르면 그 설정으로 가요' : '맞는 설정이 없어요. 다른 말로 찾아보세요';
+        body.innerHTML = `<div class="s-list">${hits.map(([k, r, l]) => `<button class="s-hit" data-k="${k}" data-r="${r}">${esc(l)}</button>`).join('')}</div>`;
+        for (const b of $$('.s-hit', body)) b.onclick = () => { $('.set-search', m).value = ''; show(b.dataset.k, b.dataset.r); };
+      };
       $('[data-act="close"]', m).onclick = closeModal;
       show(tab);
     }, { focus: false });
+  }
+
+  /* ───────── 기간 (시간표에 한 번에 펼칠 날들) ───────── */
+  const BUILTIN_RANGES = [{ id: 'd1', name: '하루', days: 1 }, { id: 'd3', name: '3일', days: 3 }, { id: 'd7', name: '주', days: 7 }];
+  const allRanges = () => [...BUILTIN_RANGES, ...(state.settings.ranges || [])];
+  const rangeById = (id) => allRanges().find((r) => r.id === id) || null;
+  const rangeOfDays = (n) => ({ 1: 'd1', 3: 'd3', 7: 'd7' })[n] || null;
+  function rangeButtons() {
+    const vis = state.settings.rangeButtons;
+    const list = allRanges().filter((r) => !Array.isArray(vis) || vis.includes(r.id));
+    return list.length ? list : [BUILTIN_RANGES[0]];
+  }
+  function currentRange() {
+    const tl = timelinePanel() || {};
+    return rangeById(tl.range) || rangeById(rangeOfDays(tl.days)) || (tl.days > 1 ? { id: 'x' + tl.days, name: tl.days + '일', days: tl.days } : BUILTIN_RANGES[0]);
+  }
+  const rangeDesc = (r) => `${r.noWeekend ? '평일만 ' : ''}${r.days}일${r.days === 7 || r.days === 14 || (r.noWeekend && r.days >= 5) ? ' · 주 단위로 넘김' : ''}`;
+  // 기간을 바꿈. 4일 넘게 펼치는데 시간표 칸이 좁으면 넓히고 다른 칸을 줄임 (되돌리기 가능)
+  function setRange(id) {
+    const r = rangeById(id) || BUILTIN_RANGES[0];
+    const tl = timelinePanel();
+    const widen = r.days > 3 && tl.width < 6;
+    mutate(widen ? `"${r.name}" 기간을 위해 시간표를 넓혔습니다` : null, (s) => {
+      const p = s.layout.panels.find((x) => x.id === 'timeline');
+      p.range = r.id;
+      p.days = r.days;
+      if (widen) {
+        p.width = 6;
+        const others = s.layout.panels.filter((x) => x.visible && x.id !== 'timeline');
+        for (const o of others) o.width = others.length === 1 ? 6 : 3;
+      }
+    });
+  }
+  // 이전·다음으로 넘길 때 갈 날짜
+  function rangeShift(side) {
+    const r = currentRange();
+    const dates = timelineDates();
+    const first = parseYmd(dates[0]), last = parseYmd(dates[dates.length - 1]);
+    let n = Math.round((last - first) / 86400000) + 1;
+    if (r.noWeekend && r.days >= 5) n = 7 * Math.ceil(r.days / 5);
+    return ymd(addDays(first, side * n));
+  }
+
+  function openRanges(after) {
+    let days = 5, noWeekend = true, name = '';
+    const autoName = () => (noWeekend ? `평일 ${days}일` : days === 7 ? '한 주' : days === 14 ? '2주' : `${days}일`);
+    const draw = (m) => {
+      const vis = rangeButtons().map((r) => r.id);
+      const start = state.settings.startRange || '';
+      m.innerHTML = `
+        <h3>기간 고르기·만들기</h3>
+        <p class="muted-s" style="margin-top:0">시간표에 한 번에 펼쳐 볼 날들이에요. <b>버튼에 두기</b>를 켠 것만 시간표 위쪽 버튼으로 보여요.</p>
+        <div class="s-list">${allRanges().map((r) => sRow(r.id, esc(r.name), `${rangeDesc(r)}${start === r.id ? ' · <b class="s-ok">처음 켤 때 이 기간</b>' : ''}`,
+          `${start === r.id ? '' : `<button class="btn sm ghost" data-start="${r.id}">처음 켤 때 이 기간으로</button>`}${r.id.startsWith('d') ? '' : `<button class="btn sm ghost danger" data-del="${r.id}">삭제</button>`}<span class="s-tlabel">버튼에 두기</span>${sTog(`vis-${r.id}`, vis.includes(r.id))}`)).join('')}</div>
+        <div class="rng-new">
+          <b>＋ 새 기간 만들기</b>
+          <div class="s-row"><div class="s-txt"><b>펼칠 날 수</b></div><div class="s-ctl rng-days">${[1, 2, 3, 4, 5, 7, 10, 14].map((n) => `<button class="pill ${n === days ? 'on' : ''}" data-days="${n}">${n}</button>`).join('')}</div></div>
+          ${sRow('nw', '주말 빼기', '토·일을 빼고 평일만 보여요', sTog('noWeekend', noWeekend))}
+          ${sRow('nm', '이름', '위쪽 버튼에 이 이름으로 보여요', `<input type="text" class="rng-name" value="${esc(name || autoName())}" maxlength="10">`)}
+          <div class="btn-row" style="justify-content:flex-end"><button class="btn sm primary" data-act="make">만들어서 바로 보기</button></div>
+        </div>
+        <div class="modal-actions"><span class="spacer"></span><button class="btn primary" data-act="close">완료</button></div>`;
+      const setS = (fn) => { mutate(null, fn); draw(m); };
+      for (const r of allRanges()) {
+        const t = $(`[name="vis-${r.id}"]`, m);
+        t.onchange = () => setS((s) => {
+          const cur = rangeButtons().map((x) => x.id);
+          const next = t.checked ? allRanges().map((x) => x.id).filter((id) => cur.includes(id) || id === r.id) : cur.filter((id) => id !== r.id);
+          s.settings.rangeButtons = next.length ? next : ['d1'];
+        });
+      }
+      for (const b of $$('[data-start]', m)) b.onclick = () => setS((s) => { s.settings.startRange = b.dataset.start; });
+      for (const b of $$('[data-del]', m)) b.onclick = () => {
+        const id = b.dataset.del;
+        if (currentRange().id === id) setRange('d1');
+        setS((s) => {
+          s.settings.ranges = (s.settings.ranges || []).filter((r) => r.id !== id);
+          if (Array.isArray(s.settings.rangeButtons)) s.settings.rangeButtons = s.settings.rangeButtons.filter((x) => x !== id);
+          if (s.settings.startRange === id) s.settings.startRange = null;
+        });
+      };
+      for (const b of $$('[data-days]', m)) b.onclick = () => { days = +b.dataset.days; if (days < 2) noWeekend = false; name = ''; draw(m); };
+      $('[name="noWeekend"]', m).onchange = (e) => { noWeekend = e.target.checked; name = ''; draw(m); };
+      $('.rng-name', m).oninput = (e) => { name = e.target.value; };
+      $('[data-act="make"]', m).onclick = () => {
+        const id = 'r' + uid();
+        const nm = (name || autoName()).trim().slice(0, 10) || autoName();
+        mutate(`"${nm}" 기간을 만들었습니다`, (s) => {
+          s.settings.ranges = [...(s.settings.ranges || []), { id, name: nm, days, noWeekend: !!noWeekend }];
+          if (Array.isArray(s.settings.rangeButtons)) s.settings.rangeButtons.push(id);
+        });
+        setRange(id);
+        name = '';
+        draw(m);
+      };
+      $('[data-act="close"]', m).onclick = () => { closeModal(); if (after) after(); };
+    };
+    openModal('', (m) => { m.classList.add('wide'); draw(m); }, { focus: false });
   }
 
   function goDate(date) {
@@ -980,25 +1264,25 @@
 
   /* 타임라인 (하루 · 3일 · 주) */
   // 보기 전환. 주간 보기인데 패널이 좁으면 타임라인을 넓히고 다른 패널을 줄임 (되돌리기 가능)
-  function setTimelineDays(days) {
-    const tl = timelinePanel();
-    const widen = days === 7 && tl.width < 6;
-    mutate(widen ? '주간 보기를 위해 타임라인을 넓혔습니다' : null, (s) => {
-      const p = s.layout.panels.find((x) => x.id === 'timeline');
-      p.days = days;
-      if (widen) {
-        p.width = 6;
-        const others = s.layout.panels.filter((x) => x.visible && x.id !== 'timeline');
-        for (const o of others) o.width = others.length === 1 ? 6 : 3;
-      }
-    });
-  }
+  function setTimelineDays(days) { setRange(rangeOfDays(days) || 'd1'); }
 
   function timelinePanel() { return state.layout.panels.find((p) => p.id === 'timeline'); }
 
   function timelineDates() {
-    const n = (timelinePanel() || {}).days || 1;
+    const r = currentRange();
+    const n = r.days || 1;
     const sel = parseYmd(ui.selectedDate);
+    if (r.noWeekend) {
+      // 평일만: 5일 이상이면 그 주 월요일부터
+      let d = n >= 5 ? addDays(sel, -((sel.getDay() + 6) % 7)) : sel;
+      const out = [];
+      while (out.length < n) { if (d.getDay() % 6) out.push(ymd(d)); d = addDays(d, 1); }
+      return out;
+    }
+    if (n === 14) {
+      const s = addDays(sel, -((sel.getDay() - state.settings.weekStart + 7) % 7));
+      return Array.from({ length: 14 }, (_, i) => ymd(addDays(s, i)));
+    }
     if (n === 7) {
       const s = addDays(sel, -((sel.getDay() - state.settings.weekStart + 7) % 7));
       return Array.from({ length: 7 }, (_, i) => ymd(addDays(s, i)));
@@ -1030,6 +1314,7 @@
   }
 
   function renderTimeline(el) {
+    const curRange = currentRange();
     const dates = timelineDates();
     const n = dates.length;
     const date = ui.selectedDate;
@@ -1098,10 +1383,10 @@
       <header class="panel-head">
         ${title}
         <div class="head-actions">
-          <div class="seg" role="group" aria-label="보기">
-            ${[[1, '하루'], [3, '3일'], [7, '주']].map(([v, l]) => `<button data-days="${v}" class="${n === v ? 'on' : ''}">${l}</button>`).join('')}
+          <div class="seg" role="group" aria-label="기간">
+            ${rangeButtons().map((r) => `<button data-range="${r.id}" class="${curRange.id === r.id ? 'on' : ''}" title="${esc(rangeDesc(r))}">${esc(r.name)}</button>`).join('')}<button class="seg-add" data-act="ranges" title="기간 고르기·만들기" aria-label="기간 고르기·만들기">＋</button>
           </div>
-          <button class="nav-btn" data-act="tpl" title="하루 템플릿">템플릿</button>
+          <button class="nav-btn" data-act="tpl" title="하루 루틴 넣기·만들기">루틴</button>
           <button class="nav-btn" data-act="prev" title="이전 (←)">‹</button>
           <button class="nav-btn" data-act="today">오늘</button>
           <button class="nav-btn" data-act="next" title="다음 (→)">›</button>
@@ -1113,11 +1398,11 @@
         <div class="tl-grid">${hours}<div class="tl-cols" style="--n:${n}">${cols}</div></div>
       </div>`;
 
-    const step = n === 7 ? 7 : n;
-    for (const b of $$('[data-days]', el)) b.onclick = () => setTimelineDays(+b.dataset.days);
+    for (const b of $$('[data-range]', el)) b.onclick = () => setRange(b.dataset.range);
+    el.querySelector('[data-act="ranges"]').onclick = () => openRanges();
     el.querySelector('[data-act="tpl"]').onclick = openTemplates;
-    el.querySelector('[data-act="prev"]').onclick = () => goDate(ymd(addDays(parseYmd(date), -step)));
-    el.querySelector('[data-act="next"]').onclick = () => goDate(ymd(addDays(parseYmd(date), step)));
+    el.querySelector('[data-act="prev"]').onclick = () => goDate(n === 1 ? ymd(addDays(parseYmd(date), -1)) : rangeShift(-1));
+    el.querySelector('[data-act="next"]').onclick = () => goDate(n === 1 ? ymd(addDays(parseYmd(date), 1)) : rangeShift(1));
     dwellFlip(el.querySelector('[data-act="prev"]'));
     dwellFlip(el.querySelector('[data-act="next"]'));
     el.querySelector('[data-act="today"]').onclick = () => goDate(todayStr());
@@ -1310,11 +1595,10 @@
     const hints = [];
     const scroller = edgeScroller(() => update(last.x, last.y));
     const shortDate = (ds) => { const d = parseYmd(ds); return `${d.getMonth() + 1}/${d.getDate()}(${WD_NAMES[d.getDay()]})`; };
-    const pageWord = () => { const n = (timelinePanel() || {}).days || 1; return n === 7 ? ['지난주', '다음 주'] : n === 3 ? ['이전 3일', '다음 3일'] : ['전날', '다음 날']; };
+    const pageWord = () => { const r = currentRange(); return r.days === 7 && !r.noWeekend ? ['지난주', '다음 주'] : r.days === 1 ? ['전날', '다음 날'] : [`이전 ${r.name}`, `다음 ${r.name}`]; };
 
     const flip = (side) => {
-      const n = (timelinePanel() || {}).days || 1;
-      ui.selectedDate = ymd(addDays(parseYmd(ui.selectedDate), side * n));
+      ui.selectedDate = currentRange().days === 1 ? ymd(addDays(parseYmd(ui.selectedDate), side)) : rangeShift(side);
       ui.viewMonth = ui.selectedDate.slice(0, 7);
       pages += side;
       render();
@@ -1352,6 +1636,10 @@
       $$('.cal-cell.drop').forEach((c) => c.classList.remove('drop'));
       // 삭제 칸 · 할 일 목록
       const tp = $('.panel-tasks');
+      const aiD = $('#ai-drawer');
+      const toAi = !!(aiD && !aiD.hidden && inRect(aiD, x, y));
+      if (aiD) aiD.classList.toggle('drop-over', toAi);
+      if (toAi) { drop = 'ai'; setEdge(0); ghost.classList.add('to-remove'); freeGhost(x, y, '놓으면 AI에게 물어보기'); return; }
       const zone = inRect(dropZone(), x, y) ? 'trash' : inRect(tp, x, y) ? 'task' : null;
       dropZone().classList.toggle('over', zone === 'trash');
       if (tp) tp.classList.toggle('over', zone === 'task');
@@ -1419,6 +1707,7 @@
       if (ghost) ghost.remove();
       hints.forEach((h) => h.remove());
       $$('.cal-cell.drop').forEach((c) => c.classList.remove('drop'));
+      const aiD = $('#ai-drawer'); if (aiD) aiD.classList.remove('drop-over');
       document.body.classList.remove('tl-moving');
       endItemDrag();
     };
@@ -1427,6 +1716,7 @@
       if (!moved) { openEventModal(ev); return; }
       if (drop === 'trash') { render(); deleteEventByDrag(ev); return; }
       if (drop === 'task') { eventToTask(ev); return; }
+      if (drop === 'ai') { render(); window.ScheduleAI.attach('event', ev.id, ev.date); return; }
       let changes = null;
       if (drop && drop.kind === 'time' && (drop.date !== ev.date || drop.ns !== s0)) {
         changes = { date: drop.date, start: toHM(drop.ns), end: toHM(Math.min(drop.ns + dur, 24 * 60 - 1)) };
@@ -2090,79 +2380,198 @@
   }
 
   /* 화면 배치 */
+  // 칸 너비 합을 12로 맞춤 (보이는 칸만, 0.25 단위)
+  function fitWidths(panels) {
+    const vis = panels.filter((p) => p.visible);
+    if (!vis.length) return panels;
+    const sum = vis.reduce((a, p) => a + (+p.width || 1), 0);
+    let left = 12;
+    vis.forEach((p, i) => {
+      const w = i === vis.length - 1 ? left : Math.max(1, Math.round((+p.width || 1) / sum * 12 * 4) / 4);
+      p.width = w; left -= w;
+    });
+    return panels;
+  }
+  const layoutKey = (panels) => panels.filter((p) => p.visible).map((p) => `${p.id}:${p.width}`).join('|');
+  // 배치 그림: 칸 비율대로 상자, 칸마다 다른 무늬
+  function layoutThumb(panels, tlDays) {
+    return `<span class="ly-thumb">${panels.filter((p) => p.visible).map((p) => {
+      const d = p.id === 'timeline' ? (p.days || tlDays || 1) : 0;
+      return `<i class="t-${p.id}" style="flex:${p.width};${d > 1 ? `--d:${d}` : ''}"><b>${PANEL_META[p.id].name}</b></i>`;
+    }).join('')}</span>`;
+  }
+
   function openLayoutModal() {
+    let naming = false;
     const draw = (m) => {
       const panels = state.layout.panels;
+      const cur = layoutKey(panels);
+      const mine = state.settings.myLayouts || [];
+      const vis = panels.filter((p) => p.visible);
+      const hidden = panels.filter((p) => !p.visible);
       m.innerHTML = `
         <h3>화면 배치</h3>
-        <div class="section-label">빠른 배치</div>
-        <div class="presets">${Object.keys(PRESETS).map((n) => `<button class="btn sm" data-preset="${n}">${n}</button>`).join('')}</div>
-        <div class="section-label">패널 (위에 있을수록 먼저 보입니다)</div>
-        ${panels.map((p, i) => `
-          <div class="layout-row ${p.visible ? '' : 'off'}" data-i="${i}">
-            <input type="checkbox" ${p.visible ? 'checked' : ''} title="보이기" aria-label="${PANEL_META[p.id].name} 보이기">
-            <span class="name">${PANEL_META[p.id].name}</span>
-            <select aria-label="너비">${WIDTHS.some((w) => w.v === p.width) ? '' : `<option value="${p.width}" selected>너비 직접 조절 (${Math.round(p.width / 12 * 100)}%)</option>`}${WIDTHS.map((w) => `<option value="${w.v}" ${w.v === p.width ? 'selected' : ''}>너비 ${w.label}</option>`).join('')}</select>
-            <button class="nav-btn" data-mv="-1" ${i === 0 ? 'disabled' : ''} title="위로">↑</button>
-            <button class="nav-btn" data-mv="1" ${i === panels.length - 1 ? 'disabled' : ''} title="아래로">↓</button>
-          </div>`).join('')}
+        <p class="muted-s" style="margin-top:0">그림을 누르면 바로 바뀌어요.</p>
+        <div class="ly-grid">
+          ${Object.keys(PRESETS).map((n) => { const pl = presetLayout(n).panels; return `<button class="ly-card ${layoutKey(pl) === cur ? 'on' : ''}" data-preset="${esc(n)}">${layoutThumb(pl)}<span>${esc(n)}</span></button>`; }).join('')}
+          ${mine.map((l) => `<div class="ly-card mine ${layoutKey(l.panels) === cur ? 'on' : ''}" data-mine="${l.id}" role="button" tabindex="0">${layoutThumb(l.panels)}<span>⭐ ${esc(l.name)}</span><button class="ly-x" data-delmine="${l.id}" title="삭제" aria-label="${esc(l.name)} 삭제">×</button></div>`).join('')}
+        </div>
+        <div class="section-label">나만의 배치 — 상자를 끌어 순서를, 사이의 줄을 끌어 너비를 바꿔요</div>
+        <div class="ly-edit">${vis.map((p, i) => `${i ? `<div class="ly-split" data-i="${i - 1}" title="끌어서 너비 조절"></div>` : ''}<div class="ly-box t-${p.id}" draggable="true" data-id="${p.id}" style="flex:${p.width}">
+            <b>${PANEL_META[p.id].name}</b><small>${Math.round(p.width / 12 * 100)}%</small>
+            ${vis.length > 1 ? `<button class="ly-hide" data-hide="${p.id}" title="${PANEL_META[p.id].name} 숨기기" aria-label="${PANEL_META[p.id].name} 숨기기">×</button>` : ''}
+          </div>`).join('')}</div>
+        <div class="ly-tools">
+          ${hidden.map((p) => `<button class="btn sm ghost" data-show="${p.id}">＋ ${PANEL_META[p.id].name} 보이기</button>`).join('')}
+          <button class="btn sm ghost" data-act="even">너비 똑같이</button>
+          <span class="spacer"></span>
+          ${naming ? `<input type="text" class="ly-name" placeholder="배치 이름 (예: 회사용)" maxlength="12"><button class="btn sm primary" data-act="save-mine">저장</button>`
+            : '<button class="btn sm" data-act="name-mine">⭐ 이 배치 저장하기</button>'}
+        </div>
         <div class="modal-actions"><span class="spacer"></span><button class="btn primary" data-act="close">완료</button></div>`;
 
-      const change = (fn) => { mutate(null, fn); draw(m); };
+      const change = (fn, label = null) => { mutate(label, fn); draw(m); };
       for (const b of $$('[data-preset]', m)) b.onclick = () => change((s) => { s.layout = presetLayout(b.dataset.preset); });
-      for (const row of $$('.layout-row', m)) {
-        const i = +row.dataset.i;
-        $('input', row).onchange = (e) => change((s) => { s.layout.panels[i].visible = e.target.checked; });
-        $('select', row).onchange = (e) => change((s) => { s.layout.panels[i].width = +e.target.value; });
-        for (const b of $$('[data-mv]', row)) b.onclick = () => change((s) => {
-          const arr = s.layout.panels; const j = i + +b.dataset.mv;
-          [arr[i], arr[j]] = [arr[j], arr[i]];
-        });
+      for (const c of $$('[data-mine]', m)) {
+        const pick = () => { const l = (state.settings.myLayouts || []).find((x) => x.id === c.dataset.mine); if (l) change((s) => { s.layout = { panels: JSON.parse(JSON.stringify(l.panels)) }; }); };
+        c.onclick = (e) => { if (!e.target.closest('[data-delmine]')) pick(); };
+        c.onkeydown = (e) => { if (e.key === 'Enter') pick(); };
+      }
+      for (const b of $$('[data-delmine]', m)) b.onclick = () => change((s) => { s.settings.myLayouts = (s.settings.myLayouts || []).filter((x) => x.id !== b.dataset.delmine); }, '나만의 배치를 지웠습니다');
+      for (const b of $$('[data-hide]', m)) b.onclick = () => change((s) => { s.layout.panels.find((p) => p.id === b.dataset.hide).visible = false; fitWidths(s.layout.panels); });
+      for (const b of $$('[data-show]', m)) b.onclick = () => change((s) => { const p = s.layout.panels.find((x) => x.id === b.dataset.show); p.visible = true; p.width = 3; fitWidths(s.layout.panels); });
+      $('[data-act="even"]', m).onclick = () => change((s) => { for (const p of s.layout.panels) if (p.visible) p.width = 1; fitWidths(s.layout.panels); });
+      const nameBtn = $('[data-act="name-mine"]', m);
+      if (nameBtn) nameBtn.onclick = () => { naming = true; draw(m); $('.ly-name', m).focus(); };
+      const saveBtn = $('[data-act="save-mine"]', m);
+      if (saveBtn) {
+        const save = () => {
+          const name = $('.ly-name', m).value.trim() || `나의 배치 ${(state.settings.myLayouts || []).length + 1}`;
+          naming = false;
+          change((s) => { s.settings.myLayouts = [...(s.settings.myLayouts || []), { id: uid(), name, panels: JSON.parse(JSON.stringify(s.layout.panels)) }]; }, `"${name}" 배치를 저장했습니다`);
+        };
+        saveBtn.onclick = save;
+        $('.ly-name', m).onkeydown = (e) => { if (e.key === 'Enter' && !isComposing(e)) { e.preventDefault(); e.stopPropagation(); save(); } };
+      }
+      // 끌어서 순서 바꾸기
+      const edit = $('.ly-edit', m);
+      let dragId = null;
+      for (const box of $$('.ly-box', m)) {
+        box.ondragstart = (e) => { dragId = box.dataset.id; e.dataTransfer.setData('text/layout', dragId); e.dataTransfer.effectAllowed = 'move'; box.classList.add('lifting'); };
+        box.ondragend = () => { dragId = null; $$('.ly-box', m).forEach((b) => b.classList.remove('lifting', 'before', 'after')); };
+        box.ondragover = (e) => {
+          if (!dragId || dragId === box.dataset.id) return;
+          e.preventDefault();
+          const r = box.getBoundingClientRect();
+          const after = e.clientX > r.left + r.width / 2;
+          box.classList.toggle('after', after); box.classList.toggle('before', !after);
+        };
+        box.ondragleave = () => box.classList.remove('before', 'after');
+        box.ondrop = (e) => {
+          e.preventDefault(); e.stopPropagation();
+          if (!dragId || dragId === box.dataset.id) return;
+          const after = box.classList.contains('after');
+          const from = dragId, to = box.dataset.id;
+          change((s) => {
+            const arr = s.layout.panels;
+            const moving = arr.splice(arr.findIndex((p) => p.id === from), 1)[0];
+            const j = arr.findIndex((p) => p.id === to);
+            arr.splice(after ? j + 1 : j, 0, moving);
+          });
+        };
+      }
+      // 사이의 줄 끌어서 너비 조절
+      for (const sp of $$('.ly-split', m)) {
+        sp.onpointerdown = (e0) => {
+          e0.preventDefault();
+          const i = +sp.dataset.i;
+          const boxes = $$('.ly-box', m);
+          const a = vis[i], b = vis[i + 1];
+          const total = a.width + b.width;
+          const ew = edit.getBoundingClientRect().width;
+          const w0 = a.width;
+          let wa = a.width;
+          sp.setPointerCapture(e0.pointerId);
+          sp.classList.add('on');
+          sp.onpointermove = (e) => {
+            wa = clamp(Math.round((w0 + (e.clientX - e0.clientX) / ew * 12) * 4) / 4, 1.5, total - 1.5);
+            boxes[i].style.flex = wa; boxes[i + 1].style.flex = total - wa;
+            $('small', boxes[i]).textContent = `${Math.round(wa / 12 * 100)}%`;
+            $('small', boxes[i + 1]).textContent = `${Math.round((total - wa) / 12 * 100)}%`;
+          };
+          sp.onpointerup = () => {
+            sp.onpointermove = sp.onpointerup = null;
+            if (wa !== w0) change((s) => { const pa = s.layout.panels.find((p) => p.id === a.id), pb = s.layout.panels.find((p) => p.id === b.id); pa.width = wa; pb.width = total - wa; });
+            else sp.classList.remove('on');
+          };
+        };
       }
       $('[data-act="close"]', m).onclick = closeModal;
     };
-    openModal('', draw);
+    openModal('', (m) => { m.classList.add('wide'); draw(m); }, { focus: false });
   }
 
-  function openHelp() {
+  /* ───────── 도움말: 쓰기 · 끌기 · 단축키 ───────── */
+  function openHelp(tab = 'write') {
+    const EX = [
+      ['내일 오후 3시 민수랑 점심 @강남역', '일정 + 장소'],
+      ['다음 주 화요일 저녁 7시 반 헬스', '요일·시간'],
+      ['금요일 10시부터 2시간 워크숍', '길이'],
+      ['12월 25일 크리스마스', '하루 종일'],
+      ['할일: 내일 보고서 제출', '할 일'],
+      ['매주 월수금 아침 7시 수영', '반복'],
+      ['매월 마지막 금요일 6시 회식', '매달 반복'],
+      ['매년 음력 8월 15일 할머니 생신', '음력 반복'],
+      ['12월 24일~26일 제주 여행', '여러 날'],
+    ];
+    const DRAG = [
+      ['↕️', '일정을 위아래로 끌기', '시간 옮기기 (끝에 가면 저절로 스크롤)'],
+      ['↔️', '일정을 시간표 왼쪽·오른쪽 끝에 잠깐 두기', '지난·다음 기간으로 넘어가기'],
+      ['📏', '일정 아래 끝을 끌기', '길이 바꾸기'],
+      ['🖱️', '빈 곳을 위아래로 끌기', '그 시간만큼 새 일정'],
+      ['📅', '일정을 달력 날짜에 놓기', '그 날 같은 시간으로 옮기기'],
+      ['✅', '할 일을 시간표·달력에 놓기', '일정으로 만들기 · 날짜 정하기'],
+      ['🔁', '일정을 할 일 목록에 놓기', '할 일로 바꾸기'],
+      ['✨', '일정·할 일을 AI 도우미 창에 놓기', 'AI에게 그것에 대해 물어보기'],
+      ['🗑', '화면 아래 🗑 칸에 놓기', '지우기 (휴지통에서 되살리기)'],
+      ['↔', '칸 사이 경계를 옆으로 끌기', '칸 너비 바꾸기 (두 번 누르면 같은 너비)'],
+    ];
+    const KEYS = [['/', '빠른 입력칸으로'], ['Ctrl K', '찾기·명령'], ['Ctrl Z', '방금 한 일 되돌리기'], ['← →', '전날 · 다음 날'], ['T', '오늘로'], ['A', 'AI 도우미 열기·닫기'], ['?', '이 도움말'], ['Esc', '창 닫기 · 끌기 취소']];
     openModal(`
       <h3>사용법</h3>
-      <div class="help-list">
-        <kbd>/</kbd><span>빠른 입력창으로 이동</span>
-        <kbd>Ctrl K</kbd><span>검색·명령 (일정 찾기, 이동, 만들기)</span>
-        <kbd>Ctrl Z</kbd><span>방금 한 작업 되돌리기</span>
-        <kbd>← →</kbd><span>전날 / 다음날</span>
-        <kbd>T</kbd><span>오늘로 이동</span>
-        <kbd>A</kbd><span>AI 도우미 열기·닫기</span>
-        <kbd>Esc</kbd><span>창 닫기</span>
+      <div class="hp-tabs" role="tablist">
+        <button data-tab="write" role="tab">✍️ 쓰기</button>
+        <button data-tab="drag" role="tab">🖱️ 끌기</button>
+        <button data-tab="keys" role="tab">⌨️ 단축키</button>
       </div>
-      <div class="help-ex">
-        <b>빠른 입력 예시</b><br>
-        내일 오후 3시 민수랑 점심 @강남역<br>
-        다음 주 화요일 저녁 7시 반 헬스<br>
-        12월 25일 크리스마스 <span class="ex">(종일 일정)</span><br>
-        금요일 10시부터 2시간 워크숍<br>
-        할일: 내일 보고서 제출 <span class="ex">(할 일로 추가)</span><br>
-        할일: 매주 화요일 분리수거 <span class="ex">(반복 할 일)</span><br>
-        매주 월수금 아침 7시 수영 · 평일 9시 스탠드업 <span class="ex">(반복)</span><br>
-        매월 마지막 금요일 6시 회식 · 매달 둘째 화요일 독서 모임<br>
-        매년 음력 8월 15일 할머니 생신 <span class="ex">(음력 반복)</span><br>
-        12월 24일~26일 제주 여행 · 금요일부터 2박 3일 캠핑 <span class="ex">(여러 날)</span><br>
-        <span class="ex">숫자만 쓴 1~6시는 지금 ${state.settings.smallHour === 'am' ? '오전' : '오후'}으로 봅니다 (설정 → 표시·알림)</span>
-      </div>
-      <div class="help-ex">
-        <b>마우스</b><br>
-        타임라인 일정 끌기 → 시간 이동 · 아래 가장자리 끌기 → 길이 조절<br>
-        타임라인 빈 곳 더블클릭 → 새 일정 · 달력 날짜 더블클릭 → 새 일정<br>
-        패널 사이 경계를 옆으로 끌기 → 패널 너비 조절 (두 번 누르면 같은 너비)<br>
-        타임라인 빈 곳을 위아래로 끌기 → 그 시간 범위로 새 일정<br>
-        할 일을 타임라인/달력으로 끌기 → 일정으로 만들기 / 날짜 정하기<br>
-        달력의 일정 끌기 → 다른 날로 옮기기<br>
-        일정·할 일을 화면 아래 🗑 칸으로 끌기 → 삭제 (휴지통에서 복구)<br>
-        일정을 할 일 목록으로 끌기 → 할 일로 바꾸기
+      <div class="hp-body">
+        <section data-pane="write">
+          <p class="hp-lead">위쪽 입력칸에 말하듯 쓰면 일정이 돼요. <b>써 보기</b>를 누르면 입력칸에 넣어 드려요.</p>
+          <div class="hp-ex">${EX.map(([t, k]) => `<div class="hp-row"><span class="hp-k">${k}</span><span class="hp-t">${esc(t)}</span><button class="btn sm" data-try="${esc(t)}">써 보기 ›</button></div>`).join('')}</div>
+          <p class="muted-s">"3시"처럼 오전·오후 없이 쓴 1~6시는 지금 <b>${state.settings.smallHour === 'am' ? '새벽' : '오후'}</b>으로 봐요. <button class="linklike" data-act="sh">바꾸기</button></p>
+        </section>
+        <section data-pane="drag">${DRAG.map(([i, a, b]) => `<div class="hp-drag"><span class="hp-ic">${i}</span><div><b>${a}</b><small>${b}</small></div></div>`).join('')}</section>
+        <section data-pane="keys"><div class="hp-keys">${KEYS.map(([k, t]) => `<div><kbd>${k}</kbd><span>${t}</span></div>`).join('')}</div></section>
       </div>
       <div class="modal-actions"><span class="spacer"></span><button class="btn primary" data-act="close">닫기</button></div>`,
-    (m) => { $('[data-act="close"]', m).onclick = closeModal; });
+    (m) => {
+      m.classList.add('help-modal');
+      const show = (k) => {
+        $$('.hp-tabs button', m).forEach((b) => { b.classList.toggle('on', b.dataset.tab === k); b.setAttribute('aria-selected', b.dataset.tab === k); });
+        $$('[data-pane]', m).forEach((p) => { p.hidden = p.dataset.pane !== k; });
+      };
+      for (const b of $$('.hp-tabs button', m)) b.onclick = () => show(b.dataset.tab);
+      for (const b of $$('[data-try]', m)) b.onclick = () => {
+        closeModal();
+        const q = $('#quick');
+        q.value = b.dataset.try;
+        q.focus();
+        q.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      $('[data-act="sh"]', m).onclick = () => { closeModal(); openSettings('date'); };
+      $('[data-act="close"]', m).onclick = closeModal;
+      show(tab);
+    }, { focus: false });
   }
 
   /* ───────── 커맨드 바 ───────── */
@@ -2175,15 +2584,17 @@
       { label: '오늘로 이동', hint: 'T', run: () => goDate(todayStr()) },
       { label: '빈 시간 찾기', run: openFreeSlots },
       { label: 'AI 도우미 열기', hint: 'A', run: () => window.ScheduleAI.open() },
-      { label: '설정: AI 연결', run: () => openSettings('ai') },
+      { label: '설정: AI', run: () => openSettings('ai') },
       { label: '새 일정 만들기', run: () => openEventModal({}, true) },
       { label: '새 할 일 만들기', run: () => openTaskModal({}, true) },
       { label: '화면 배치 바꾸기', run: openLayoutModal },
-      { label: '설정: 항목 만들기·고치기', run: () => openSettings('props') },
-      { label: '설정: 공휴일·음력·주 시작', run: () => openSettings('display') },
+      { label: '설정: 내 분류 (태그·중요도) 만들기', run: () => openSettings('props') },
+      { label: '설정: 공휴일·음력·주 시작', run: () => openSettings('date') },
       ...[[1, '하루'], [3, '3일'], [7, '주간']].map(([v, l]) => ({ label: `타임라인 ${l} 보기`, run: () => setTimelineDays(v) })),
-      { label: '하루 템플릿 열기', run: openTemplates },
-      ...state.templates.map((t) => ({ label: `템플릿 적용: ${t.name}`, hint: formatDateKo(ui.selectedDate), run: () => applyTemplate(t.id, ui.selectedDate) })),
+      { label: '하루 루틴 열기', run: openTemplates },
+      { label: '기간 고르기·만들기 (하루·3일·주·평일…)', run: () => openRanges() },
+      ...allRanges().map((r) => ({ label: `기간: ${r.name}`, hint: rangeDesc(r), run: () => setRange(r.id) })),
+      ...state.templates.map((t) => ({ label: `루틴 넣기: ${t.name}`, hint: formatDateKo(ui.selectedDate), run: () => applyTemplate(t.id, ui.selectedDate) })),
       ...Object.keys(PRESETS).map((n) => ({ label: `배치: ${n}`, run: () => mutate(`배치를 "${n}"으로 바꿨습니다`, (s) => { s.layout = presetLayout(n); }) })),
       ...panelToggles,
       { label: '되돌리기', hint: 'Ctrl Z', run: undo },
@@ -2192,9 +2603,9 @@
       { label: '백업 파일 불러오기', run: importBackup },
       { label: '.ics로 내보내기 (구글·네이버 캘린더용)', run: exportICS },
       { label: '.ics 가져오기 (구글·네이버 캘린더에서)', run: importICS },
-      { label: '설정: 백업·동기화', run: () => openSettings('data') },
+      { label: '설정: 저장·같이 쓰기 (백업·동기화)', run: () => openSettings('data') },
       ...(syncCfg.token ? [{ label: '지금 동기화', hint: syncStatus.text, run: syncNow }] : []),
-      { label: '설정: 테마·알림·1~6시 해석', run: () => openSettings('display') },
+      { label: '설정: 자주 쓰는 것 (테마·알림·1~6시)', run: () => openSettings('fav') },
       { label: `${document.documentElement.dataset.theme === 'dark' ? '밝은' : '어두운'} 화면으로 바꾸기`,
         run: () => mutate(null, (s) => { s.settings.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; }) },
       { label: '완료한 할 일 모두 지우기', run: () => mutate('완료한 할 일을 지웠습니다', (s) => { s.tasks = s.tasks.filter((t) => !t.done); }) },
@@ -2489,9 +2900,98 @@
     return null;
   }
 
+  /* AI 도우미 창에 끌어 넣은 일정·할 일 */
+  function aiDescribeItem(kind, id, date) {
+    const md = (ds) => { const d = parseYmd(ds); return `${d.getMonth() + 1}/${d.getDate()}(${WD_NAMES[d.getDay()]})`; };
+    if (kind === 'task') {
+      const t = state.tasks.find((x) => x.id === id);
+      if (!t) return null;
+      return { kind, id, title: t.title, location: '', label: `✅ ${t.title}`,
+        text: `할 일: ${t.title}${t.date ? ` (${t.date} ${WD_NAMES[parseYmd(t.date).getDay()]})` : ' (날짜 없음)'}${t.done ? ' [끝냄]' : ''}${t.memo ? ` — 메모: ${t.memo}` : ''} [${t.id}]` };
+    }
+    const e = (date ? eventsOn(date) : []).find((x) => x.id === id) || findEvent(state, id);
+    if (!e) return null;
+    const ds = date || e.date;
+    const when = e.start ? `${e.start}–${e.end || ''}` : '하루 종일';
+    return { kind: 'event', id, date: ds, title: e.title, location: e.location || '', label: `📅 ${md(ds)} ${e.start || ''} ${e.title}`.replace(/\s+/g, ' '),
+      text: `일정: ${ds} (${WD_NAMES[parseYmd(ds).getDay()]}) ${when} ${e.title}${e.location ? ` @${e.location}` : ''}${e.memo ? ` — 메모: ${e.memo}` : ''} [${e.id}]` };
+  }
+
+  /* 무료 AI (ChatGPT 등 사이트를 열어 물어보기)에 보낼 질문 */
+  function aiFreePrompt(ask) {
+    const today = todayStr();
+    const wd = (ds) => WD_NAMES[parseYmd(ds).getDay()];
+    const lines = [];
+    for (let i = -1; i < 15 && lines.length < 40; i++) {
+      const ds = ymd(addDays(parseYmd(today), i));
+      for (const e of eventsOn(ds)) lines.push(`- ${ds} (${wd(ds)}) ${e.start && !isMulti(e) ? `${e.start}-${e.end || ''}` : '하루종일'} ${e.title}${e.location ? ` @${e.location}` : ''}`);
+    }
+    const tasks = state.tasks.filter((t) => !t.done).slice(0, 15).map((t) => `- ${t.date || '날짜없음'} ${t.title}`);
+    return `나는 일정 관리 앱을 쓰고 있어. 아래 내 일정을 참고해서 부탁을 들어줘.
+오늘: ${today} (${wd(today)})${ui.selectedDate !== today ? `\n지금 보고 있는 날: ${ui.selectedDate} (${wd(ui.selectedDate)})` : ''}
+
+[내 일정 (어제부터 2주)]
+${lines.slice(0, 40).join('\n') || '- 없음'}
+
+[할 일]
+${tasks.join('\n') || '- 없음'}
+
+[부탁]
+${ask}
+
+[답하는 방법]
+일정이나 할 일을 새로 넣자고 할 때는, 넣을 것을 아래 형식으로 한 줄에 하나씩 먼저 써 줘. 이미 있는 일정과 시간이 겹치지 않게 해 줘.
+일정: YYYY-MM-DD HH:MM-HH:MM 제목 @장소
+일정: YYYY-MM-DD 하루종일 제목
+할일: YYYY-MM-DD 제목
+(장소가 없으면 @장소는 빼고, 날짜가 없는 할 일은 "할일: 날짜없음 제목")
+넣을 것이 없는 질문(길 찾기, 정리 등)이면 형식 없이 짧고 읽기 쉽게 답해 줘.`;
+  }
+
+  // AI 답에서 "일정: 2026-12-20 19:00-20:00 헬스 @동네 헬스장" 같은 줄만 골라냄 (휴대폰 화면과 같은 규칙)
+  function aiParseAnswer(text) {
+    const out = [];
+    const pd = (d) => { const m = d.match(/(\d{4})-(\d{1,2})-(\d{1,2})/); if (!m) return null; const s = `${m[1]}-${pad(+m[2])}-${pad(+m[3])}`; return ymd(parseYmd(s)) === s ? s : null; };
+    const pt = (t) => { if (!t) return null; const [h, mi] = t.split(':').map(Number); return h >= 0 && h < 24 && mi >= 0 && mi < 60 ? toHM(h * 60 + mi) : null; };
+    for (const raw of String(text || '').split(/\r?\n/)) {
+      const l = raw.replace(/[*`_#>]/g, '').replace(/^\s*(?:[-•·▪]|\d+[.)])\s*/, '').trim();
+      const m = l.match(/^(일정|할\s*일)\s*[:：]\s*(\d{4}-\d{1,2}-\d{1,2}|날짜\s*없음)(?:\s*~\s*(\d{4}-\d{1,2}-\d{1,2}))?\s*(?:(\d{1,2}:\d{2})\s*[-~–—]\s*(\d{1,2}:\d{2})|(\d{1,2}:\d{2})|하루\s*종일|종일)?\s*(.*)$/);
+      if (!m) continue;
+      const kind = m[1].startsWith('일정') ? 'event' : 'task';
+      const date = /없음/.test(m[2]) ? null : pd(m[2]);
+      if (kind === 'event' && !date) continue;
+      const endDate = m[3] ? pd(m[3]) : null;
+      const start = pt(m[4] || m[6]);
+      let end = pt(m[5]);
+      if (start && (!end || toMin(end) <= toMin(start))) end = toHM(Math.min(toMin(start) + 60, 23 * 60 + 59));
+      let title = (m[7] || '').trim();
+      let location = '';
+      const at = title.match(/\s*@\s*([^@]+)$/);
+      if (at) { location = at[1].trim(); title = title.slice(0, at.index).trim(); }
+      title = title.replace(/^[-–—:\s]+/, '').trim();
+      if (!title) continue;
+      const it = { kind, date, endDate: endDate && date && endDate > date ? endDate : null, start: kind === 'event' ? start : null, end: kind === 'event' ? end : null, title, location };
+      it.clash = kind === 'event' && !!start && eventsOn(date).some((e) => e.start && !isMulti(e) && toMin(e.start) < toMin(end) && toMin(e.end || e.start) > toMin(start));
+      out.push(it);
+    }
+    return out;
+  }
+  function aiAddParsed(items) {
+    if (!items.length) return;
+    mutate(`AI 답에서 ${items.length}개를 넣었습니다`, (s) => {
+      for (const it of items) {
+        if (it.kind === 'task') s.tasks.push({ id: uid(), title: it.title, done: false, date: it.date, memo: '', props: {} });
+        else s.events.push({ id: uid(), title: it.title, date: it.date, endDate: it.endDate || undefined, start: it.start, end: it.end, location: it.location, color: COLORS[4], memo: 'AI 제안', props: {} });
+      }
+    });
+    const first = items.find((it) => it.date);
+    if (first) goDate(first.date);
+  }
+
   window.ScheduleBridge = {
     context: aiContext, validate: aiChangeError, describe: aiDescribe, apply: aiApply,
     goDate, toast, esc, formatDateKo,
+    describeItem: aiDescribeItem, freePrompt: aiFreePrompt, parseAnswer: aiParseAnswer, addParsed: aiAddParsed, endDrag: () => endItemDrag(),
   };
 
   /* ───────── 테마 (밝게 · 어둡게) ───────── */
@@ -2772,10 +3272,27 @@
   $('#btn-settings').onclick = () => openSettings();
   $('#btn-ai').onclick = () => window.ScheduleAI.toggle();
   window.ScheduleApp = { openSettings, render };
-  $('#btn-help').onclick = openHelp;
+  $('#btn-help').onclick = () => openHelp();
   initQuickInput();
   initKeys();
+  // 처음 켤 때 기간 (설정 → 화면)
+  (function () {
+    const r = rangeById(state.settings.startRange);
+    const tl = timelinePanel();
+    if (r && tl) { tl.range = r.id; tl.days = r.days; }
+  })();
   render();
+  // "나의 일정"을 누르면 처음 화면으로 (창 닫고, 오늘 · 처음 기간 · 지금 시각, 새로고침). 일정은 그대로
+  const brand = $('.brand');
+  if (brand) {
+    brand.title = '처음 화면으로 (새로고침)';
+    brand.classList.add('home');
+    brand.onclick = (e) => {
+      if (e.target.closest('#sync-state')) return;
+      closeModal();
+      location.reload();
+    };
+  }
   // 동기화: 시작할 때, 1분마다, 다시 이 탭을 볼 때
   const syncBadge = $('#sync-state');
   if (syncBadge) syncBadge.onclick = () => (syncStatus.kind === 'err' ? openSettings('data') : syncNow());

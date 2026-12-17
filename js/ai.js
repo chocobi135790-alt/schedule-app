@@ -21,6 +21,15 @@
     ['claude-haiku-5-5', 'Claude Haiku 5.5 (가장 빠르고 저렴)'],
   ];
 
+  // [키, 이름, 색, 여는 주소, 주소에 질문을 담을 수 있는지]
+  const AI_APPS = [
+    ['chatgpt', 'ChatGPT', '#10a37f', 'https://chatgpt.com/?q=', true],
+    ['gemini', 'Gemini', '#4285f4', 'https://gemini.google.com/app', false],
+    ['claude', 'Claude', '#d97757', 'https://claude.ai/new?q=', true],
+    ['perplexity', 'Perplexity', '#20808d', 'https://www.perplexity.ai/search?q=', true],
+  ];
+  const appOf = (k) => AI_APPS.find((a) => a[0] === k) || AI_APPS[0];
+
   const SYSTEM = `당신은 사용자의 개인 일정관리 앱 안에 있는 일정 도우미입니다.
 
 원칙
@@ -71,6 +80,16 @@
   }
   function saveCfg(cfg) { localStorage.setItem(AI_KEY, JSON.stringify(cfg)); client = null; }
   let cfg = loadCfg();
+  const getMode = () => (cfg.mode === 'key' && cfg.key ? 'key' : cfg.mode === 'free' ? 'free' : cfg.key ? 'key' : 'free');
+  function setMode(m) {
+    cfg = Object.assign({}, cfg, { mode: m });
+    saveCfg(cfg);
+    const d = $('#ai-drawer');
+    if (d && !$('.ai-msg', d)) renderEmpty();
+    if (m === 'key' && !cfg.key) B.toast('설정 → AI에서 Claude 키를 넣어 주세요');
+  }
+  // 끌어 넣은 일정·할 일
+  let attached = [];
 
   /* ───────── SDK ───────── */
   let Anthropic = null, client = null;
@@ -149,13 +168,29 @@
         <button class="nav-btn" data-act="close" title="닫기 (Esc)">✕</button>
       </header>
       <div class="ai-log" aria-live="polite"></div>
+      <div class="ai-dropzone" aria-hidden="true"><b>✨ 여기에 놓으면</b><span>AI에게 이것에 대해 물어볼 수 있어요</span></div>
+      <div class="ai-attach" hidden></div>
       <div class="ai-input">
         <textarea rows="2" placeholder="예) 이번 주 빈 시간에 운동 3번 넣어줘"></textarea>
         <button class="btn primary" data-act="send">보내기</button>
       </div>`;
     document.body.appendChild(d);
     $('[data-act="close"]', d).onclick = close;
-    $('[data-act="new"]', d).onclick = () => { if (!convo.busy) { convo.messages = []; convo.pending = null; renderEmpty(); } };
+    $('[data-act="new"]', d).onclick = () => { if (!convo.busy) { convo.messages = []; convo.pending = null; attached = []; drawAttach(); renderEmpty(); } };
+    // 달력·할 일 목록에서 끌어 온 것 받기
+    const takes = (e) => e.dataTransfer && (e.dataTransfer.types.includes('text/event') || e.dataTransfer.types.includes('text/task'));
+    d.addEventListener('dragover', (e) => { if (takes(e)) { e.preventDefault(); d.classList.add('drop-over'); } });
+    d.addEventListener('dragleave', (e) => { if (!d.contains(e.relatedTarget)) d.classList.remove('drop-over'); });
+    d.addEventListener('drop', (e) => {
+      if (!takes(e)) return;
+      e.preventDefault(); e.stopPropagation();
+      d.classList.remove('drop-over');
+      const raw = e.dataTransfer.getData('text/event');
+      const tid = e.dataTransfer.getData('text/task');
+      B.endDrag();
+      if (raw) { try { const x = JSON.parse(raw); attach('event', x.id, x.occ || x.from); } catch (err) { /* 무시 */ } }
+      else if (tid) attach('task', tid);
+    });
     $('[data-act="send"]', d).onclick = () => submit();
     const ta = $('textarea', d);
     ta.onkeydown = (e) => {
@@ -175,19 +210,93 @@
   function renderEmpty() {
     const d = ensureDrawer();
     const log = $('.ai-log', d);
-    $('.ai-model', d).textContent = cfg.key ? (MODELS.find((m) => m[0] === cfg.model) || [cfg.model])[0] : '';
-    if (!cfg.key) {
-      log.innerHTML = `<div class="ai-setup">
-        <p><b>AI를 연결하면</b> 일정 요약, 빈 시간에 일정 배치, 장소·행사 검색을 부탁할 수 있습니다. AI는 변경을 <b>제안만</b> 하고, 반영은 승인 버튼을 눌러야 됩니다.</p>
-        <p class="muted-s">Anthropic API 키가 필요합니다 (<a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a>에서 발급, 사용한 만큼 요금이 나옵니다). 키는 이 브라우저에만 저장되고, 질문할 때 일정 정보(지난 3일~앞으로 4주)가 Anthropic으로 전송됩니다.</p>
-        <button class="btn primary" data-act="setup">AI 연결하기</button>
-      </div>`;
-      $('[data-act="setup"]', log).onclick = () => window.ScheduleApp.openSettings('ai');
-      return;
+    const mode = getMode();
+    $('.ai-model', d).textContent = mode === 'key' ? (MODELS.find((m) => m[0] === cfg.model) || [cfg.model])[0] : `무료 · ${appOf(cfg.app)[1]}`;
+    const sugs = `${SUGGESTIONS.map((s) => `<button class="ai-sug">${esc(s)}</button>`).join('')}`;
+    if (mode === 'free') {
+      log.innerHTML = `<div class="ai-empty ai-free"><p>무엇을 도와드릴까요?</p>
+        <p class="muted-s">가입·키 없이 무료예요. 물어보면 고른 AI 사이트가 새 창으로 열리고, 받은 답을 여기 붙여넣으면 일정으로 넣어 드려요.</p>
+        <div class="ai-apps">${AI_APPS.map(([k, n, c]) => `<button class="ai-app ${appOf(cfg.app)[0] === k ? 'on' : ''}" data-app="${k}" style="--c:${c}"><i>${n[0]}</i>${n}</button>`).join('')}</div>
+        ${sugs}
+        <p class="muted-s">일정·할 일을 이 창으로 끌어다 놓으면 그것에 대해 물어볼 수 있어요.</p>
+        <button class="linklike" data-act="to-key">앱 안에서 바로 답 받기 (Claude 키) ›</button></div>`;
+      for (const b of $$('[data-app]', log)) b.onclick = () => { cfg = Object.assign({}, cfg, { app: b.dataset.app }); saveCfg(cfg); renderEmpty(); };
+      $('[data-act="to-key"]', log).onclick = () => window.ScheduleApp.openSettings('ai');
+    } else {
+      log.innerHTML = `<div class="ai-empty"><p>무엇을 도와드릴까요?</p>${sugs}
+        <p class="muted-s">일정·할 일을 이 창으로 끌어다 놓으면 그것에 대해 물어볼 수 있어요.</p></div>`;
     }
-    log.innerHTML = `<div class="ai-empty"><p>무엇을 도와드릴까요?</p>
-      ${SUGGESTIONS.map((s) => `<button class="ai-sug">${esc(s)}</button>`).join('')}</div>`;
     for (const b of $$('.ai-sug', log)) b.onclick = () => submit(b.textContent);
+  }
+
+  // 끌어 넣은 것: 위에 작은 꼬리표로 보이고, 그에 맞는 질문 버튼을 보여 줌
+  function attach(kind, id, date) {
+    const it = B.describeItem(kind, id, date);
+    if (!it) return;
+    if (!attached.some((a) => a.kind === it.kind && a.id === it.id && a.date === it.date)) attached.push(it);
+    open();
+    drawAttach();
+  }
+  function attachSuggestions() {
+    const ev = attached.filter((a) => a.kind === 'event'), tk = attached.filter((a) => a.kind === 'task');
+    const out = [];
+    if (attached.length > 1) out.push('🔗 이것들을 어떤 순서로 하면 좋을지 정리해줘');
+    if (ev.some((a) => a.location)) out.push('📍 가는 길과 걸리는 시간 알려줘', '🅿️ 근처 주차할 곳 찾아줘');
+    if (tk.length) out.push('✂️ 작게 나눠서 순서대로 알려줘', '📅 언제 하면 좋을지 시간 잡아줘');
+    if (ev.length) out.push('🧳 미리 챙길 것 알려줘', '🕒 옮기기 좋은 빈 시간 찾아줘');
+    return out.slice(0, 6);
+  }
+  function drawAttach() {
+    const d = ensureDrawer();
+    const box = $('.ai-attach', d);
+    box.hidden = !attached.length;
+    if (!attached.length) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="ai-chips">${attached.map((a, i) => `<span class="ai-chip ${a.kind}">${esc(a.label)}<button data-rm="${i}" title="빼기" aria-label="빼기">×</button></span>`).join('')}</div>
+      <div class="ai-asug">${attachSuggestions().map((t) => `<button class="ai-sug sm">${esc(t)}</button>`).join('')}</div>`;
+    for (const b of $$('[data-rm]', box)) b.onclick = () => { attached.splice(+b.dataset.rm, 1); drawAttach(); };
+    for (const b of $$('.ai-sug', box)) b.onclick = () => submit(b.textContent.replace(/^\S+\s/, ''));
+  }
+  // 붙인 것을 질문 앞에 글로 넣음
+  function withAttached(q) {
+    if (!attached.length) return q;
+    return `[함께 보낸 일정·할 일]\n${attached.map((a) => `- ${a.text}`).join('\n')}\n\n${q}`;
+  }
+
+  // 무료: AI 사이트를 열고, 받은 답을 붙여넣으면 일정으로
+  async function submitFree(q) {
+    const a = appOf(cfg.app);
+    const prompt = B.freePrompt(withAttached(q));
+    // 새 창은 누른 즉시 열어야 막히지 않음. 복사는 함께 시작해 두고 잠깐만 기다림
+    const copying = navigator.clipboard ? navigator.clipboard.writeText(prompt).then(() => true, () => false) : Promise.resolve(false);
+    const withQ = a[4] && encodeURIComponent(prompt).length < 7000;
+    window.open(withQ ? a[3] + encodeURIComponent(prompt) : a[3], '_blank');
+    const copied = await Promise.race([copying, new Promise((r) => setTimeout(() => r(false), 800))]);
+    const chips = attached.map((x) => `<span class="ai-chip ${x.kind}">${esc(x.label)}</span>`).join('');
+    attached = []; drawAttach();
+    addBubble('user', `${chips ? `<div class="ai-chips">${chips}</div>` : ''}${esc(q).replace(/\n/g, '<br>')}`);
+    const el = addBubble('assistant', `<p><b>${a[1]}</b>${withQ ? '에 질문을 넣어 열었어요.' : copied ? '을 열었어요. 질문을 복사해 두었으니 붙여넣어 보내세요.' : '을 열었어요.'}</p>
+      <p class="muted-s">답이 오면 <b>답 전체를 복사</b>해서 아래에 붙여넣으세요. 일정·할 일이 있으면 바로 넣을 수 있게 골라 드려요.</p>
+      <textarea class="ai-paste" rows="3" placeholder="AI 답을 여기에 붙여넣기"></textarea>
+      <div class="ai-parsed"></div>`);
+    const ta = $('.ai-paste', el), out = $('.ai-parsed', el);
+    ta.oninput = () => {
+      const items = B.parseAnswer(ta.value);
+      if (!ta.value.trim()) { out.innerHTML = ''; return; }
+      if (!items.length) { out.innerHTML = '<p class="muted-s">넣을 일정은 찾지 못했어요. (길 찾기 같은 답이면 그대로 읽으시면 돼요)</p>'; return; }
+      out.innerHTML = `${items.map((it, i) => `<label class="ai-pick"><input type="checkbox" data-i="${i}" checked>
+        <span><b>${esc(it.title)}</b> <small>${it.date ? esc(it.date.slice(5).replace('-', '/')) : '날짜 없음'} ${it.kind === 'task' ? '할 일' : it.start ? `${it.start}–${it.end}` : '하루 종일'}${it.location ? ` · 📍${esc(it.location)}` : ''}</small>${it.clash ? '<em>⚠ 다른 일정과 겹쳐요</em>' : ''}</span></label>`).join('')}
+        <button class="btn sm primary" data-act="add">선택한 것 넣기</button>`;
+      const btn = $('[data-act="add"]', out);
+      const sync = () => { const n = $$('input[data-i]:checked', out).length; btn.disabled = !n; btn.textContent = n ? `선택한 ${n}개 넣기` : '넣을 것을 골라 주세요'; };
+      for (const c of $$('input[data-i]', out)) c.onchange = sync;
+      sync();
+      btn.onclick = () => {
+        const chosen = $$('input[data-i]:checked', out).map((c) => items[+c.dataset.i]);
+        B.addParsed(chosen);
+        out.innerHTML = `<p class="muted-s">✓ ${chosen.length}개를 넣었어요 (Ctrl+Z로 되돌리기)</p>`;
+        ta.disabled = true;
+      };
+    };
   }
 
   function addBubble(role, html) {
@@ -198,6 +307,7 @@
     el.innerHTML = html;
     log.appendChild(el);
     log.scrollTop = log.scrollHeight;
+    return el;
     return el;
   }
 
@@ -377,9 +487,12 @@
     const ta = $('textarea', d);
     const q = (text != null ? text : ta.value).trim();
     if (!q || convo.busy) return;
-    if (!cfg.key) { renderEmpty(); return; }
     ta.value = '';
-    addBubble('user', esc(q).replace(/\n/g, '<br>'));
+    if (getMode() === 'free') { submitFree(q); return; }
+    const chips = attached.map((x) => `<span class="ai-chip ${x.kind}">${esc(x.label)}</span>`).join('');
+    const full = withAttached(q);
+    attached = []; drawAttach();
+    addBubble('user', `${chips ? `<div class="ai-chips">${chips}</div>` : ''}${esc(q).replace(/\n/g, '<br>')}`);
     const content = [];
     if (convo.pending) {
       // 결정하지 않은 제안이 있으면 그 결과를 먼저 보냄
@@ -389,7 +502,7 @@
       }
       convo.pending = null;
     }
-    content.push({ type: 'text', text: `<schedule>\n${B.context()}\n</schedule>\n\n${q}` });
+    content.push({ type: 'text', text: `<schedule>\n${B.context()}\n</schedule>\n\n${full}` });
     convo.messages.push({ role: 'user', content });
     run();
   }
@@ -412,65 +525,77 @@
 
   /* ───────── 설정 탭 ───────── */
   function settingsUI(box) {
-    box.innerHTML = `
-      <p class="muted-s" style="margin-top:0">AI 도우미는 Anthropic의 Claude를 사용합니다. 키는 이 브라우저에만 저장되며, 질문할 때 일정 정보(지난 3일~앞으로 4주, 미완료 할 일)가 Anthropic으로 전송됩니다. 사용한 만큼 API 요금이 나옵니다.</p>
-      <label class="field"><span>Anthropic API 키</span>
-        <input type="password" name="key" value="${esc(cfg.key)}" placeholder="sk-ant-..." autocomplete="off" spellcheck="false">
-      </label>
-      <p class="muted-s" style="margin-top:-6px">키 발급: <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com → API Keys</a></p>
-      <label class="field"><span>모델</span>
-        <select name="model">${MODELS.map(([id, l]) => `<option value="${id}" ${id === cfg.model ? 'selected' : ''}>${l}</option>`).join('')}</select>
-      </label>
-      <label class="check"><input type="checkbox" name="brief" ${cfg.brief !== false ? 'checked' : ''}> 그날 앱을 처음 열 때 AI 아침 브리핑 보여주기 (하루 한 번, 요청 1회 요금)</label>
-      <p class="muted-s">"연결 확인"은 실제로 짧은 질문을 하나 보내 키, 모델, 웹 검색 설정이 모두 동작하는지 확인합니다 (아주 적은 요금).</p>
-      <div class="modal-actions" style="margin-top:4px">
+    const row = (key, label, desc, ctl) => `<div class="s-row" data-row="${key}"><div class="s-txt"><b>${label}</b>${desc ? `<small>${desc}</small>` : ''}</div><div class="s-ctl">${ctl}</div></div>`;
+    const draw = () => {
+      const mode = getMode();
+      box.innerHTML = `<div class="s-list">
+        ${row('aiMode', 'AI 쓰는 방법', '무료: ChatGPT 같은 AI 사이트를 열어 물어봐요 · 앱 안에서: Claude 키가 있으면 여기서 바로 답하고 일정도 넣어 줘요',
+          `<span class="s-select"><select name="mode"><option value="free" ${mode === 'free' ? 'selected' : ''}>무료로 (AI 사이트 열기)</option><option value="key" ${mode === 'key' ? 'selected' : ''}>앱 안에서 바로 (키 필요)</option></select></span>`)}
+        ${row('aiApp', '무료로 물어볼 AI', '가입·키 없이 쓸 수 있어요', `<span class="s-select"><select name="app">${AI_APPS.map(([k, n]) => `<option value="${k}" ${appOf(cfg.app)[0] === k ? 'selected' : ''}>${n}</option>`).join('')}</select></span>`)}
+      </div>
+      <div class="section-label">앱 안에서 바로 (Claude)</div>
+      <div class="s-list">
+        ${row('aiKey', 'Claude API 키', `이 브라우저에만 저장돼요. 질문할 때 일정 정보(지난 3일~앞으로 4주)가 Anthropic으로 가고, 쓴 만큼 요금이 나와요. <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">키 만들기 ↗</a>`,
+          `<input type="password" name="key" value="${esc(cfg.key)}" placeholder="sk-ant-..." autocomplete="off" spellcheck="false">`)}
+        ${row('aiModel', '모델', '', `<span class="s-select"><select name="model">${MODELS.map(([id, l]) => `<option value="${id}" ${id === cfg.model ? 'selected' : ''}>${l}</option>`).join('')}</select></span>`)}
+        ${row('aiBrief', '아침 브리핑', '그날 처음 열 때 오늘 일정을 정리해 줘요 (하루 한 번, 요청 1회 요금)', `<label class="s-toggle"><input type="checkbox" name="brief" ${cfg.brief !== false ? 'checked' : ''}><span></span></label>`)}
+      </div>
+      <div class="modal-actions" style="margin-top:8px">
         <button class="btn" data-act="test">연결 확인</button>
         <button class="btn danger" data-act="remove" ${cfg.key ? '' : 'disabled'}>키 지우기</button>
         <span class="ai-test muted-s"></span>
         <span class="spacer"></span>
-        <button class="btn primary" data-act="save">저장</button>
+        <button class="btn primary" data-act="save">키 저장</button>
       </div>`;
-    const f = (n) => $(`[name="${n}"]`, box);
-    const status = $('.ai-test', box);
-    $('[data-act="save"]', box).onclick = () => {
-      cfg = { key: f('key').value.trim(), model: f('model').value, brief: f('brief').checked };
-      saveCfg(cfg);
-      status.textContent = '저장했습니다';
-      if (!$('#ai-drawer') || !$('.ai-msg', $('#ai-drawer'))) renderEmpty();
+      const f = (n) => $(`[name="${n}"]`, box);
+      const status = $('.ai-test', box);
+      f('mode').onchange = (e) => { setMode(e.target.value); if (e.target.value === 'key' && !cfg.key) { status.textContent = '키를 넣고 "키 저장"을 눌러 주세요'; f('key').focus(); } };
+      f('app').onchange = (e) => { cfg = Object.assign({}, cfg, { app: e.target.value }); saveCfg(cfg); const d = $('#ai-drawer'); if (d && !$('.ai-msg', d)) renderEmpty(); };
+      f('brief').onchange = (e) => { cfg = Object.assign({}, cfg, { brief: e.target.checked }); saveCfg(cfg); };
+      f('model').onchange = (e) => { cfg = Object.assign({}, cfg, { model: e.target.value }); saveCfg(cfg); };
+      $('[data-act="save"]', box).onclick = () => {
+        const key = f('key').value.trim();
+        cfg = Object.assign({}, cfg, { key, model: f('model').value, brief: f('brief').checked, mode: key ? 'key' : cfg.mode });
+        saveCfg(cfg);
+        if (!$('#ai-drawer') || !$('.ai-msg', $('#ai-drawer'))) renderEmpty();
+        draw();
+        $('.ai-test', box).textContent = key ? '저장했어요. 이제 앱 안에서 바로 답해요' : '저장했습니다';
+      };
+      $('[data-act="remove"]', box).onclick = () => {
+        cfg = Object.assign({}, cfg, { key: '', mode: 'free' });
+        saveCfg(cfg);
+        renderEmpty();
+        draw();
+        $('.ai-test', box).textContent = '키를 지웠어요. 무료로 쓰는 방법으로 바꿨어요';
+      };
+      $('[data-act="test"]', box).onclick = async () => {
+        const key = f('key').value.trim();
+        if (!key) { status.textContent = '키를 입력해 주세요'; return; }
+        status.textContent = '확인 중…';
+        try {
+          if (!Anthropic) Anthropic = (await import(SDK_URL)).default;
+          const t = new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true, maxRetries: 0 });
+          // 실제 대화와 같은 설정(도구·웹 검색·fallback)으로 짧게 한 번 물어봄
+          const p = requestParams([{ role: 'user', content: '연결 확인입니다. 도구를 쓰지 말고 "연결됨"이라고만 답하세요.' }], f('model').value);
+          p.max_tokens = 2000;
+          p.output_config = { effort: 'low' };
+          const msg = await t.beta.messages.create(p);
+          if (msg.stop_reason === 'refusal') { status.textContent = '연결은 되었지만 요청이 거절되었습니다'; return; }
+          const text = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
+          status.textContent = `연결됨 ✓ ${msg.model} 응답: "${text.slice(0, 20)}" ("키 저장"을 눌러 주세요)`;
+        } catch (err) {
+          status.textContent = errorText(err);
+        }
+      };
     };
-    $('[data-act="remove"]', box).onclick = () => {
-      cfg = { key: '', model: f('model').value, brief: f('brief').checked };
-      saveCfg(cfg);
-      f('key').value = '';
-      status.textContent = '키를 지웠습니다';
-      renderEmpty();
-    };
-    $('[data-act="test"]', box).onclick = async () => {
-      const key = f('key').value.trim();
-      if (!key) { status.textContent = '키를 입력해 주세요'; return; }
-      status.textContent = '확인 중…';
-      try {
-        if (!Anthropic) Anthropic = (await import(SDK_URL)).default;
-        const t = new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true, maxRetries: 0 });
-        // 실제 대화와 같은 설정(도구·웹 검색·fallback)으로 짧게 한 번 물어봄
-        const p = requestParams([{ role: 'user', content: '연결 확인입니다. 도구를 쓰지 말고 "연결됨"이라고만 답하세요.' }], f('model').value);
-        p.max_tokens = 2000;
-        p.output_config = { effort: 'low' };
-        const msg = await t.beta.messages.create(p);
-        if (msg.stop_reason === 'refusal') { status.textContent = '연결은 되었지만 요청이 거절되었습니다'; return; }
-        const text = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-        status.textContent = `연결됨 ✓ ${msg.model} 응답: "${text.slice(0, 20)}" (저장을 눌러 주세요)`;
-      } catch (err) {
-        status.textContent = errorText(err);
-      }
-    };
+    draw();
   }
 
   /* ───────── 아침 브리핑 (하루 한 번) ───────── */
   const BRIEF_KEY = 'schedule.aiBrief';
   const BRIEF_PROMPT = '오늘의 아침 브리핑을 해줘. 오늘 일정과 할 일을 시간순으로 짧게 정리하고, 겹치거나 빠듯한 곳, 이동이 필요한 곳, 미리 챙길 것을 알려줘. 일정 변경 제안은 꼭 필요할 때만 해줘.';
   function maybeBrief() {
-    if (!cfg.key || cfg.brief === false) return;
+    if (getMode() !== 'key' || cfg.brief === false) return;
     const n = new Date();
     const today = `${n.getFullYear()}-${n.getMonth() + 1}-${n.getDate()}`;
     if (localStorage.getItem(BRIEF_KEY) === today) return;
@@ -478,5 +603,5 @@
     open(BRIEF_PROMPT, true);
   }
 
-  window.ScheduleAI = { open, close, toggle, settingsUI, maybeBrief };
+  window.ScheduleAI = { open, close, toggle, settingsUI, maybeBrief, attach, getMode, setMode };
 })();
