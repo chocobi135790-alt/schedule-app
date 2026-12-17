@@ -25,7 +25,22 @@
   const MAI_KEY = 'schedule.mai'; // 고른 AI
   const AI_KEY = 'schedule.ai'; // Claude API 키 (PC 화면과 같이 씀)
   const AI_PENDING = 'schedule.aiPending';
-  const MRANGE_KEY = 'schedule.mrange'; // 오늘 화면 기간 (이 폰에서 마지막에 본 것)
+  const MRANGE_KEY = 'schedule.mrange';
+  // 설정 찾기에서 하나도 안 걸릴 때: PC에만 있는 것 / 아직 없는 것
+  const MISSING_SETTINGS = [
+    ['알림 미리 알람', '일정 알림은 PC 설정 › 🔔 알림에 있어요 (폰은 브라우저라 알림이 잘 안 와요)'],
+    ['태그 분류 꼬리표 중요도 우선순위 카테고리', '내 분류(태그·중요도)는 PC 설정 › 🏷 내 분류에서 만들어요. 만든 분류는 폰에도 같이 보여요'],
+    ['배치 패널 화면배치', '화면 배치는 PC에만 있어요 (폰은 한 줄 화면이에요)'],
+    ['ics 아웃룩 구글캘린더 가져오기', '다른 캘린더와 주고받기(.ics)는 PC 설정 › 💾 저장·같이 쓰기에 있어요'],
+    ['글자 글씨 폰트 크게 확대', '글자 크기 설정은 아직 없어요. 두 손가락으로 벌리거나 폰 설정의 글자 크기를 써 주세요'],
+    ['언어 영어 English 일본어', '지금은 한국어만 있어요'],
+    ['시간대 타임존 해외 시차', '폰에 맞춰 둔 시간대를 그대로 써요 (따로 바꾸는 설정은 아직 없어요)'],
+    ['비밀번호 잠금 로그인 계정', '로그인·잠금은 없어요. 일정은 이 폰의 브라우저에만 저장돼요'],
+  ];
+  function missingSetting(q) {
+    const hit = MISSING_SETTINGS.find(([w]) => w.split(' ').some((x) => x.includes(q) || q.includes(x)));
+    return hit ? hit[1] : '';
+  } // 오늘 화면 기간 (이 폰에서 마지막에 본 것)
   const MODES = [['time', '시간 정하기'], ['allday', '하루 종일'], ['multi', '며칠 동안']];
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -254,13 +269,15 @@
     ui.scrolledFor = null;
   }
 
-  /* ───────── 기간 (오늘 화면에 한 번에 펼칠 날들. PC와 같은 목록, 폰은 5일까지) ───────── */
-  const PHONE_MAX = 5;
+  /* ───────── 기간 (오늘 화면에 한 번에 펼칠 날들. PC와 같은 목록, 폰은 5일까지 · 작은 폰은 4일까지) ───────── */
+  // 360px보다 좁은 폰에서 5일은 칸이 너무 좁아 제목이 한 글자씩 꺾임 → 4일까지
+  const SMALL_PHONE = () => (window.innerWidth || 390) < 360;
+  const PHONE_MAX_OF = () => (SMALL_PHONE() ? 4 : 5);
   const BUILTIN_RANGES = [{ id: 'd1', name: '하루', days: 1 }, { id: 'd3', name: '3일', days: 3 }, { id: 'd7', name: '주', days: 7 }];
   const allRanges = () => [...BUILTIN_RANGES, ...(state.settings.ranges || [])];
   const rangeById = (id) => allRanges().find((r) => r.id === id) || null;
-  const phoneRanges = () => allRanges().filter((r) => r.days <= PHONE_MAX);
-  const rangeDesc = (r) => `${r.noWeekend ? '평일만 ' : ''}${r.days}일${r.days > PHONE_MAX ? ' · 폰에서는 안 보여요 (PC용)' : ''}`;
+  const phoneRanges = () => allRanges().filter((r) => r.days <= PHONE_MAX_OF());
+  const rangeDesc = (r) => `${r.noWeekend ? '평일만 ' : ''}${r.days}일${r.days > PHONE_MAX_OF() ? (r.days === 5 ? ' · 이 폰은 화면이 좁아 4일까지만 보여요' : ' · 폰에서는 안 보여요 (PC용)') : ''}`;
   function rangeButtons() {
     const vis = state.settings.rangeButtons;
     const list = phoneRanges().filter((r) => !Array.isArray(vis) || vis.includes(r.id));
@@ -269,12 +286,12 @@
   // 처음 켤 때: 설정의 "처음 기간" → 없으면 이 폰에서 마지막에 보던 기간
   function startRangeId() {
     const st = rangeById(state.settings.startRange);
-    if (st && st.days <= PHONE_MAX) return st.id;
+    if (st && st.days <= PHONE_MAX_OF()) return st.id;
     const last = rangeById(localStorage.getItem(MRANGE_KEY));
-    return last && last.days <= PHONE_MAX ? last.id : 'd1';
+    return last && last.days <= PHONE_MAX_OF() ? last.id : 'd1';
   }
   ui.range = startRangeId();
-  function curRange() { const r = rangeById(ui.range); return r && r.days <= PHONE_MAX ? r : BUILTIN_RANGES[0]; }
+  function curRange() { const r = rangeById(ui.range); return r && r.days <= PHONE_MAX_OF() ? r : BUILTIN_RANGES[0]; }
   function setRange(id) { ui.range = id; localStorage.setItem(MRANGE_KEY, id); ui.scrolledFor = null; render(); }
   function rangeDates() {
     const r = curRange();
@@ -314,10 +331,10 @@
         <h3 class="sh-title">기간 고르기·만들기</h3>
         <p class="muted">오늘 화면에 한 번에 펼쳐 볼 날들이에요. <b>버튼</b>을 켠 것만 위쪽 버튼으로 보여요. PC와 같은 목록을 써요.</p>
         <div class="s-list">${allRanges().map((r) => sRow(r.id, esc(r.name), `${rangeDesc(r)}${start === r.id ? ' · <b class="s-ok">처음 켤 때</b>' : ''}`,
-          r.days > PHONE_MAX ? '' : `${start === r.id ? '' : `<button class="btn sm" data-start="${r.id}">처음</button>`}${r.id.startsWith('d') ? '' : `<button class="btn sm danger" data-del="${r.id}">삭제</button>`}<span class="s-tlabel">버튼</span>${sTog(`vis-${r.id}`, vis.includes(r.id))}`)).join('')}</div>
+          r.days > PHONE_MAX_OF() ? '' : `${start === r.id ? '' : `<button class="btn sm" data-start="${r.id}">처음</button>`}${r.id.startsWith('d') ? '' : `<button class="btn sm danger" data-del="${r.id}">삭제</button>`}<span class="s-tlabel">버튼</span>${sTog(`vis-${r.id}`, vis.includes(r.id))}`)).join('')}</div>
         <div class="rng-new">
           <b>＋ 새 기간 만들기</b>
-          <div class="s-row"><div class="s-txt"><b>펼칠 날 수</b><small>폰은 5일까지 (PC에서는 14일까지)</small></div><div class="s-ctl">${[2, 3, 4, 5].map((n) => `<button class="pill ${n === days ? 'on' : ''}" data-days="${n}">${n}</button>`).join('')}</div></div>
+          <div class="s-row"><div class="s-txt"><b>펼칠 날 수</b><small>폰은 ${PHONE_MAX_OF()}일까지 (PC에서는 14일까지)</small></div><div class="s-ctl">${[2, 3, 4, 5].filter((n) => n <= PHONE_MAX_OF()).map((n) => `<button class="pill ${n === days ? 'on' : ''}" data-days="${n}">${n}</button>`).join('')}</div></div>
           ${sRow('nw', '주말 빼기', '토·일을 빼고 평일만', sTog('noWeekend', noWeekend))}
           ${sRow('nm', '이름', '', `<input type="text" class="rng-name" value="${esc(name || autoName())}" maxlength="10">`)}
           <button class="btn primary wide" data-act="make">만들어서 바로 보기</button>
@@ -365,7 +382,7 @@
     const pos = (hm) => clamp((toMin(hm) - 360) / (18 * 60) * 100, 0, 100);
     return `<div class="rt-bar">${items.map((i) => {
       const l = pos(i.start), r = pos(i.end || i.start);
-      return `<i style="left:${l}%;width:${Math.max(r - l, 3)}%;--c:${i.color || COLORS[0]}">${esc(i.title)}</i>`;
+      return `<i style="left:${l}%;width:${Math.max(r - l, 3)}%;--c:${i.color || COLORS[0]}" title="${esc(`${i.start}–${i.end || ''} ${i.title}`)}">${r - l >= 22 ? esc(i.title) : ''}</i>`;
     }).join('')}</div><div class="rt-hours"><span>6시</span><span>12시</span><span>18시</span><span>24시</span></div>`;
   }
   function openRoutinesSheet(date = ui.date) {
@@ -623,7 +640,7 @@
         left = col * (100 - w) / (cols - 1);
       }
       const h = Math.max((en - s) / 60 * HOUR, 26);
-      return `<button class="d-ev ${stack ? 'stack' : ''} ${h < 44 ? 'short' : ''} ${multi ? 'narrow' : ''}" data-id="${e.id}" data-date="${p.d}" style="--c:${e.color || COLORS[0]};top:${s / 60 * HOUR}px;height:${h - 2}px;left:calc(${left}% + 2px);width:calc(${w}% - 4px)${stack ? `;z-index:${2 + col}` : ''}">
+      return `<button class="d-ev ${stack ? 'stack' : ''} ${h < 44 ? 'short' : ''} ${multi ? 'narrow' : ''} ${multi && width * w / 100 < 64 ? 'tiny' : ''}" data-id="${e.id}" data-date="${p.d}" style="--c:${e.color || COLORS[0]};top:${s / 60 * HOUR}px;height:${h - 2}px;left:calc(${left}% + 2px);width:calc(${w}% - 4px)${stack ? `;z-index:${2 + col}` : ''}">
         <b>${e.repeat ? '<span class="rp">↻</span>' : ''}${esc(e.title)}</b>
         <small>${esc(e.start)}${multi ? '' : `–${esc(e.end || '')}${e.location ? ` · ${esc(e.location)}` : ''}`}</small>
       </button>`;
@@ -636,7 +653,7 @@
       ? per.map((p) => `<div class="d-col ${p.d === today ? 'today' : ''}" data-date="${p.d}">${colBlocks(p)}${nowLineFor(p.d)}</div>`).join('')
       : `${colBlocks(per[0])}${nowLineFor(ds)}`;
     const btns = rangeButtons();
-    const rangeBar = `<div class="d-range">${btns.map((r) => `<button data-range="${r.id}" class="${cur.id === r.id ? 'on' : ''}">${esc(r.name)}</button>`).join('')}<button class="rng-add" data-act="ranges" aria-label="기간 고르기·만들기">＋</button></div>`;
+    const rangeBar = `<div class="d-range">${btns.map((r) => `<button data-range="${r.id}" class="${cur.id === r.id ? 'on' : ''}">${esc(r.name)}</button>`).join('')}<button class="rng-add" data-act="ranges" aria-label="기간 고르기·만들기">＋</button><span class="d-rsp"></span>${hol ? `<span class="hol">${esc(hol)}</span>` : ''}${lunar ? `<span class="lunar">음력 ${lunar}</span>` : ''}${tcount ? `<button class="task-chip" data-goto-tasks>☑ 할 일 ${tcount}</button>` : ''}</div>`;
     const dheads = multi ? `<div class="d-dheads" style="--n:${dates.length}">${dates.map((d) => {
       const x = parseYmd(d);
       return `<button class="d-dh ${d === today ? 'today' : ''} ${x.getDay() === 0 || holidayOf(d) ? 'sun' : x.getDay() === 6 ? 'sat' : ''}" data-dh="${d}"><b>${x.getDate()}</b><small>${WD_NAMES[x.getDay()]}</small></button>`;
@@ -650,8 +667,7 @@
           <button class="ws-nav" data-week="7" aria-label="다음 주">›</button>
         </div>
         ${rangeBar}
-        ${hol || lunar ? `<div class="d-info">${hol ? `<span class="hol">${esc(hol)}</span>` : ''}${lunar ? `<span class="lunar">음력 ${lunar}</span>` : ''}</div>` : ''}
-        ${allday.length || tcount ? `<div class="d-allday">${allday.map(({ e, d }) => `<button class="ad-chip" data-id="${e.id}" data-date="${d}" style="--c:${e.color || COLORS[0]}">${multi ? `<em>${parseYmd(d).getDate()}일</em> ` : ''}${isMulti(e) && e.date < d ? '← ' : ''}${esc(e.title)}${isMulti(e) && e.endDate > d ? ' →' : ''}</button>`).join('')}${tcount ? `<button class="task-chip" data-goto-tasks>☑ 할 일 ${tcount}</button>` : ''}</div>` : ''}
+        ${allday.length ? `<div class="d-allday">${allday.map(({ e, d }) => `<button class="ad-chip" data-id="${e.id}" data-date="${d}" style="--c:${e.color || COLORS[0]}">${multi ? `<em>${parseYmd(d).getDate()}일</em> ` : ''}${isMulti(e) && e.date < d ? '← ' : ''}${esc(e.title)}${isMulti(e) && e.endDate > d ? ' →' : ''}</button>`).join('')}</div>` : ''}
         ${hint ? '<div class="coach">👆 일정을 <b>꾹 눌러 끌면</b> 시간을 옮겨요. 위 칸에 놓으면 시간만 빠지고, ✕에 놓으면 삭제돼요 <button data-coach-ok>알겠어요</button></div>' : ''}
         ${!evsAll.length ? `<p class="d-empty">위 칸에 <b>"내일 3시 치과"</b>처럼 쓰면 바로 들어가요. 아래 빈 시간을 눌러도 돼요${!state.events.length && !state.tasks.length ? '<br><button class="link" data-goto-more>PC 일정 가져오기 ›</button>' : ''}</p>` : ''}
         ${dheads}
@@ -1090,7 +1106,7 @@
     const backupText = backupT ? `마지막 저장: ${Math.floor((Date.now() - backupT) / 86400000) ? `${Math.floor((Date.now() - backupT) / 86400000)}일 전` : '오늘'}` : '아직 한 번도 저장하지 않았어요';
     const step = ui.syncStep || 1;
     main.innerHTML = `
-      <div class="mo-search"><input type="search" name="find" placeholder="🔍 설정 찾기 (예: 음력, 백업, 다크)" value="${esc(ui.findSet || '')}"></div>
+      <div class="mo-search"><input type="search" name="find" placeholder="🔍 설정 찾기 (예: 음력, 백업, 다크)" value="${esc(ui.findSet || '')}"><p class="mo-nohit" hidden></p></div>
       <section class="mo-card" data-words="사용법 도움말 쓰는 법 끄는 법">
         ${sRow('help', '❓ 사용법', '쓰는 법 · 꾹 눌러 끄는 법 · AI', '<button class="btn sm" data-act="help">열기</button>')}
       </section>
@@ -1105,7 +1121,7 @@
           <div class="btns"><button class="btn primary" data-act="ai-save">저장</button>${ai.key ? '<button class="btn ghost" data-act="ai-off">키 지우기</button>' : ''}</div>
         </details>
       </section>
-      <section class="mo-card look" data-words="화면 꾸미기 테마 다크 어둡게 밝기 색 배경 사진 앱 이름 기간 하루 3일 빨간 줄 현재 시각">
+      <section class="mo-card look" data-words="화면 꾸미기 테마 다크 어둡게 밝기 색 색깔 배경 사진 앱 이름 기간 하루 3일 평일 주말 주말빼기 빨간 줄 현재 시각">
         <h3>🎨 화면·꾸미기</h3>
         <div class="look-presets">${LOOKS.map(([k, n, c, b]) => `<button type="button" class="lp ${look.preset === k && !look.accent ? 'on' : ''}" data-look="${k}" style="--c:${c};--b:${b || '#f4f5f7'}"><i></i><span>${n}</span></button>`).join('')}
           <label class="lp lp-any ${look.accent ? 'on' : ''}" style="--c:${look.accent || '#4c6ef5'};--b:#f4f5f7"><i></i><span>직접</span><input type="color" name="accent" value="${look.accent || '#4c6ef5'}"></label></div>
@@ -1141,7 +1157,7 @@
       <section class="mo-card" data-words="하루 루틴 템플릿 반복 저장 넣기">
         ${sRow('routines', '🗓 하루 루틴', `자주 반복하는 하루를 한 번에 넣어요 · ${(state.templates || []).length}개`, '<button class="btn sm" data-act="routines">열기</button>')}
       </section>
-      <section class="mo-card" data-words="저장 백업 파일 불러오기 동기화 같이 PC GitHub 토큰 열쇠 휴지통 되살리기 지운">
+      <section class="mo-card" data-words="저장 백업 파일 불러오기 동기화 같이 PC 컴퓨터 GitHub 토큰 열쇠 휴지통 되살리기 지운 삭제 지우기 내보내기 옮기기">
         <h3>💾 저장·같이 쓰기</h3>
         <div class="d-card"><span class="d-ic">💾</span><div class="d-main"><b>내 일정 파일로 저장해 두기</b>
           <p class="muted">폰을 바꾸거나 브라우저 기록을 지워도 이 파일로 되살려요.</p>
@@ -1178,6 +1194,11 @@
         const words = (sec.dataset.words + sec.textContent).replace(/\s+/g, '');
         sec.hidden = !!q && !words.toLowerCase().includes(q.toLowerCase());
       }
+      // 하나도 없으면: PC에만 있는 설정인지, 아직 없는 설정인지 알려 줌
+      const none = !!q && $$('section.mo-card', main).every((s) => s.hidden);
+      const msg = $('.mo-nohit', main);
+      msg.hidden = !none;
+      if (none) msg.textContent = missingSetting(q) || '맞는 설정이 없어요. 다른 말로 찾아보세요 (예: 다크, 백업, 음력)';
     };
     find.oninput = filter;
     if (ui.findSet) filter();

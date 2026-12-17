@@ -246,14 +246,23 @@
     if (ev.length) out.push('🧳 미리 챙길 것 알려줘', '🕒 옮기기 좋은 빈 시간 찾아줘');
     return out.slice(0, 6);
   }
+  // 꼬리표가 많으면 3개만 보이고 "+N개"로 묶음 (대화 칸이 작아지지 않게)
+  const CHIP_SHOW = 3;
+  let chipsOpen = false;
   function drawAttach() {
     const d = ensureDrawer();
     const box = $('.ai-attach', d);
     box.hidden = !attached.length;
-    if (!attached.length) { box.innerHTML = ''; return; }
-    box.innerHTML = `<div class="ai-chips">${attached.map((a, i) => `<span class="ai-chip ${a.kind}">${esc(a.label)}<button data-rm="${i}" title="빼기" aria-label="빼기">×</button></span>`).join('')}</div>
+    if (!attached.length) { box.innerHTML = ''; chipsOpen = false; return; }
+    const many = attached.length > CHIP_SHOW;
+    const shown = many && !chipsOpen ? attached.slice(0, CHIP_SHOW) : attached;
+    box.innerHTML = `<div class="ai-chips">${shown.map((a, i) => `<span class="ai-chip ${a.kind}" title="${esc(a.label)}"><span class="t">${esc(a.label)}</span><button data-rm="${i}" title="빼기" aria-label="빼기">×</button></span>`).join('')}${many ? `<button class="ai-more" data-more>${chipsOpen ? '접기' : `+${attached.length - CHIP_SHOW}개 더`}</button>` : ''}${many ? '<button class="ai-more" data-clear>모두 빼기</button>' : ''}</div>
       <div class="ai-asug">${attachSuggestions().map((t) => `<button class="ai-sug sm">${esc(t)}</button>`).join('')}</div>`;
     for (const b of $$('[data-rm]', box)) b.onclick = () => { attached.splice(+b.dataset.rm, 1); drawAttach(); };
+    const more = $('[data-more]', box);
+    if (more) more.onclick = () => { chipsOpen = !chipsOpen; drawAttach(); };
+    const clr = $('[data-clear]', box);
+    if (clr) clr.onclick = () => { attached.length = 0; drawAttach(); };
     for (const b of $$('.ai-sug', box)) b.onclick = () => submit(b.textContent.replace(/^\S+\s/, ''));
   }
   // 붙인 것을 질문 앞에 글로 넣음

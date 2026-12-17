@@ -317,7 +317,7 @@
     const pos = (hm) => clamp((toMin(hm) - 360) / (18 * 60) * 100, 0, 100);
     return `<div class="rt-bar">${items.map((i) => {
       const l = pos(i.start), r = pos(i.end || i.start);
-      return `<i style="left:${l}%;width:${Math.max(r - l, 2.5)}%;--c:${i.color || COLORS[0]}" title="${esc(`${i.start}–${i.end} ${i.title}`)}">${esc(i.title)}</i>`;
+      return `<i style="left:${l}%;width:${Math.max(r - l, 2.5)}%;--c:${i.color || COLORS[0]}" title="${esc(`${i.start}–${i.end} ${i.title}`)}">${r - l >= 16 ? esc(i.title) : ''}</i>`;
     }).join('')}</div><div class="rt-hours"><span>6시</span><span>12시</span><span>18시</span><span>24시</span></div>`;
   }
 
@@ -518,12 +518,12 @@
   };
   // 찾기용: 줄 이름과 비슷한 말
   const ROW_META = {
-    theme: ['화면 밝기', '어둡게 다크 모드 테마 밝게'],
+    theme: ['화면 밝기', '어둡게 다크 모드 테마 밝게 색 색깔 바탕'],
     smallHour: ['"3시"라고만 쓰면', '오전 오후 1~6시 빠른 입력'],
     notify: ['일정 시작 전 알림', '알림 미리'],
     startRange: ['처음 켤 때 시간표 기간', '시작 하루 주 기간'],
     aiMode: ['AI 쓰는 방법', '무료 ChatGPT 키 Claude'],
-    rangeBtns: ['기간 버튼 고르기·만들기', '하루 3일 주 평일 2주 보기'],
+    rangeBtns: ['기간 버튼 고르기·만들기', '하루 3일 주 평일 주말 주말빼기 2주 보기 기간'],
     layout: ['화면 배치', '패널 순서 너비 달력 시간표 할 일'],
     dayStartHour: ['시간표를 열면 보이는 시각', '시작 시각 아침'],
     nowLine: ['지금 시각 빨간 줄', '현재 시각 선'],
@@ -533,11 +533,23 @@
     notifyPerm: ['컴퓨터 알림', '알림 허용 권한'],
   };
   const PAGE_WORDS = {
-    props: '태그 우선순위 중요도 항목 꼬리표 분류',
+    props: '태그 우선순위 중요도 항목 꼬리표 분류 색 색깔 라벨 카테고리',
     routines: '루틴 템플릿 하루 반복 저장 넣기',
-    data: '백업 저장 파일 동기화 같이 폰 휴대폰 GitHub 토큰 ics 구글 네이버 캘린더 휴지통 되살리기',
+    data: '백업 저장 파일 동기화 같이 폰 휴대폰 GitHub 토큰 ics 구글 네이버 아웃룩 캘린더 휴지통 되살리기 삭제 지운 지우기 내보내기 보내기 가져오기 불러오기 옮기기',
     ai: 'AI 키 Claude ChatGPT Gemini 무료 브리핑 모델',
   };
+
+  // 찾았는데 아직 없는 설정: 없다고 알려 주기 (폰과 같은 말)
+  const MISSING_SETTINGS = [
+    ['글자 글씨 폰트 크게 확대', '글자 크기 설정은 아직 없어요. Ctrl + 마우스 휠(또는 Ctrl +)로 화면을 크게 볼 수 있어요'],
+    ['언어 영어 English 일본어', '지금은 한국어만 있어요'],
+    ['시간대 타임존 해외 시차', '컴퓨터에 맞춰 둔 시간대를 그대로 써요 (따로 바꾸는 설정은 아직 없어요)'],
+    ['비밀번호 잠금 로그인 계정', '로그인·잠금은 없어요. 일정은 이 컴퓨터의 브라우저에만 저장돼요'],
+  ];
+  function missingSetting(q) {
+    const hit = MISSING_SETTINGS.find(([w]) => w.split(' ').some((x) => x.includes(q) || q.includes(x)));
+    return hit ? hit[1] : '';
+  }
 
   const sRow = (key, label, desc, control) => `<div class="s-row" data-row="${key}"><div class="s-txt"><b>${label}</b>${desc ? `<small>${desc}</small>` : ''}</div><div class="s-ctl">${control}</div></div>`;
   const sSel = (name, opts, val) => `<span class="s-select"><select name="${name}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(val) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></span>`;
@@ -734,7 +746,8 @@
         }
         $$('.set-nav [data-page]', m).forEach((b) => b.classList.remove('on'));
         $('.set-head h2', m).textContent = '🔍 찾은 설정';
-        $('.set-head p', m).textContent = hits.length ? '누르면 그 설정으로 가요' : '맞는 설정이 없어요. 다른 말로 찾아보세요';
+        const miss = hits.length ? null : missingSetting(q);
+        $('.set-head p', m).textContent = hits.length ? '누르면 그 설정으로 가요' : miss || '맞는 설정이 없어요. 다른 말로 찾아보세요 (예: 다크, 백업, 음력)';
         body.innerHTML = `<div class="s-list">${hits.map(([k, r, l]) => `<button class="s-hit" data-k="${k}" data-r="${r}">${esc(l)}</button>`).join('')}</div>`;
         for (const b of $$('.s-hit', body)) b.onclick = () => { $('.set-search', m).value = ''; show(b.dataset.k, b.dataset.r); };
       };
@@ -1313,6 +1326,14 @@
     return items;
   }
 
+  let tlRO = null;
+  function fitTimelineHead(el) {
+    const ha = el.querySelector('.head-actions');
+    if (!ha) return;
+    el.classList.remove('tl-compact');
+    const room = el.clientWidth - 28;
+    if (room > 0 && ha.scrollWidth > room) el.classList.add('tl-compact');
+  }
   function renderTimeline(el) {
     const curRange = currentRange();
     const dates = timelineDates();
@@ -1386,7 +1407,8 @@
           <div class="seg" role="group" aria-label="기간">
             ${rangeButtons().map((r) => `<button data-range="${r.id}" class="${curRange.id === r.id ? 'on' : ''}" title="${esc(rangeDesc(r))}">${esc(r.name)}</button>`).join('')}<button class="seg-add" data-act="ranges" title="기간 고르기·만들기" aria-label="기간 고르기·만들기">＋</button>
           </div>
-          <button class="nav-btn" data-act="tpl" title="하루 루틴 넣기·만들기">루틴</button>
+          <span class="s-select rng-pick" title="기간"><select data-rng-pick aria-label="기간">${(rangeButtons().some((r) => r.id === curRange.id) ? rangeButtons() : [curRange, ...rangeButtons()]).map((r) => `<option value="${esc(r.id)}" ${curRange.id === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}<option value="__more">＋ 기간 고르기·만들기…</option></select></span>
+          <button class="nav-btn" data-act="tpl" title="하루 루틴 넣기·만들기" aria-label="하루 루틴"><span class="lbl">루틴</span></button>
           <button class="nav-btn" data-act="prev" title="이전 (←)">‹</button>
           <button class="nav-btn" data-act="today">오늘</button>
           <button class="nav-btn" data-act="next" title="다음 (→)">›</button>
@@ -1400,6 +1422,12 @@
 
     for (const b of $$('[data-range]', el)) b.onclick = () => setRange(b.dataset.range);
     el.querySelector('[data-act="ranges"]').onclick = () => openRanges();
+    const pick = el.querySelector('[data-rng-pick]');
+    pick.onchange = () => { if (pick.value === '__more') { pick.value = curRange.id; openRanges(); } else setRange(pick.value); };
+    // 칸이 좁아 위쪽 줄이 넘치면: 기간은 둥근 값 하나, 루틴은 아이콘으로
+    fitTimelineHead(el);
+    if (tlRO) tlRO.disconnect();
+    if (window.ResizeObserver) { tlRO = new ResizeObserver(() => requestAnimationFrame(() => fitTimelineHead(el))); tlRO.observe(el); }
     el.querySelector('[data-act="tpl"]').onclick = openTemplates;
     el.querySelector('[data-act="prev"]').onclick = () => goDate(n === 1 ? ymd(addDays(parseYmd(date), -1)) : rangeShift(-1));
     el.querySelector('[data-act="next"]').onclick = () => goDate(n === 1 ? ymd(addDays(parseYmd(date), 1)) : rangeShift(1));

@@ -673,3 +673,15 @@ body.has-bg .ml-day { background: color-mix(in srgb, var(--panel) 90%, transpare
 .hp-ic { font-style: normal; font-size: 22px; width: 30px; text-align: center; flex: none; }
 [data-theme="dark"] .ai-chip, [data-theme="dark"] .ai-ex.att button { background: #2b2540; color: #d0bfff; border-color: #3b2f66; }
 [data-theme="dark"] .s-toggle span { background: #495057; }
+
+/* 0.29v: 설정 찾기에서 안 걸릴 때 안내 */
+.mo-nohit { margin: 8px 4px 0; padding: 10px 12px; border-radius: 12px; background: var(--accent-weak); color: var(--text); font-size: 14px; line-height: 1.5; }
+/* 0.29v: 기간 줄에 공휴일·음력·할 일 칩 (위쪽 칸 한 줄 줄이기) */
+.d-range .d-rsp { flex: 1 1 0; min-width: 4px; }
+.d-range .hol { flex: none; font-size: 12px; font-weight: 700; color: var(--sun); }
+.d-range .lunar { flex: none; font-size: 12px; color: var(--muted); }
+.d-range .task-chip { flex: none; height: 30px; padding: 0 10px; font-size: 13px; color: var(--green); background: color-mix(in srgb, var(--green) 8%, var(--panel)); }
+/* 0.29v: 아주 좁은 칸은 제목 한 줄 (앞 글자만), 시각 숨김 */
+.d-ev.narrow.tiny { padding: 3px 3px; }
+.d-ev.narrow.tiny b { white-space: nowrap; overflow: hidden; text-overflow: clip; overflow-wrap: normal; }
+.d-ev.narrow.tiny small { display: none; }

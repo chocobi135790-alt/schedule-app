@@ -1011,3 +1011,45 @@ body.drag-event .ai-dropzone, body.drag-task .ai-dropzone, .ai-drawer.drop-over 
 [data-theme="dark"] .ai-chip { background: var(--tint-violet); border-color: #3b2f66; color: #d0bfff; }
 [data-theme="dark"] .s-toggle span { background: #495057; }
 .s-tlabel { font-size: 12px; color: var(--muted); margin-left: 6px; }
+
+/* 0.29v: AI 꼬리표 — 한 줄에 여러 개, 3개 넘으면 "+N개", 질문 버튼은 한 줄 옆으로 밀기 */
+.ai-chip { max-width: calc(50% - 4px); }
+.ai-chip .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ai-chip button { flex: none; }
+.ai-more { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px dashed var(--line); background: var(--panel); color: var(--muted); }
+.ai-more:hover { color: var(--accent); border-color: var(--accent); }
+.ai-asug { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+.ai-asug .ai-sug.sm { flex: none; white-space: nowrap; }
+
+/* 0.29v: 가운데 칸이 좁으면 (노트북) 기간 = 둥근 값 하나, 루틴 = 아이콘 → › 버튼이 잘리지 않게 */
+.rng-pick { display: none; }
+.tl-compact .head-actions .seg { display: none; }
+.tl-compact .rng-pick { display: inline-flex; margin-right: 2px; }
+.tl-compact .rng-pick select { height: 28px; font-size: 12px; padding-top: 0; padding-bottom: 0; }
+.tl-compact [data-act="tpl"] .lbl { display: none; }
+.tl-compact [data-act="tpl"]::before { content: '🔁'; font-size: 13px; }
+.tl-compact .head-actions { flex-wrap: wrap; justify-content: flex-end; }
+/* 0.29v: 화면 배치 그림 글자 12px */
+.ly-thumb i b { font-size: 12px; }
+.ly-box small { font-size: 12px; }
+/* 0.29v: 낮은 화면(노트북)에서 사용법이 스크롤 없이 보이게 줄 간격 줄이기 */
+@media (max-height: 800px) {
+  .hp-tabs { margin-bottom: 8px; }
+  .hp-tabs button { padding: 7px 10px; min-height: 40px; }
+  .hp-lead { margin-bottom: 6px; }
+  .hp-row, .hp-drag { padding: 5px 0; }
+  .hp-ic { font-size: 19px; }
+  .hp-keys { gap: 6px; }
+  .hp-keys div { padding: 6px 10px; }
+}
+@media (max-height: 800px) {
+  .help-modal .hp-body { line-height: 1.45; }
+  .help-modal .hp-row { padding: 3px 0; }
+  .help-modal .hp-row .btn.sm { height: 28px; padding-top: 0; padding-bottom: 0; }
+  .help-modal [data-pane="drag"]:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; }
+}
+/* 끌기 탭은 10줄이라 늘 두 칸으로 (큰 화면에서도 스크롤 없이) */
+.help-modal [data-pane="drag"]:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; }
+/* 기간 둥근 값: 가장 긴 선택지("기간 고르기·만들기…")에 맞춰 늘어나지 않게 */
+.tl-compact .rng-pick select { width: 96px; padding: 0 22px 0 10px; text-overflow: ellipsis; }
+.tl-compact .rng-pick::after { right: 8px; }
