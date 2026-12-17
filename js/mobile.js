@@ -15,6 +15,15 @@
   const TAB_KEY = 'schedule.mtab';
   const HOUR = 56; // 타임라인 한 시간 높이(px)
   const COLORS = ['#4c6ef5', '#2f9e44', '#f08c00', '#e03131', '#7048e8', '#0c8599', '#868e96'];
+  // 일정 색: 추천 색 + 직접 고른 색(이 기기에 기억)
+  const PALETTE = ['#4c6ef5', '#15aabf', '#2f9e44', '#82c91e', '#f59f00', '#f76707', '#e03131', '#e64980', '#7048e8', '#868e96'];
+  const MCOLORS_KEY = 'schedule.mcolors';
+  const LOOK_KEY = 'schedule.mlook'; // 꾸미기 (이 기기만)
+  const BG_KEY = 'schedule.mbg'; // 배경 사진 (이 기기만)
+  const MAI_KEY = 'schedule.mai'; // 고른 AI
+  const AI_KEY = 'schedule.ai'; // Claude API 키 (PC 화면과 같이 씀)
+  const AI_PENDING = 'schedule.aiPending';
+  const MODES = [['time', '시간 정하기'], ['allday', '하루 종일'], ['multi', '며칠 동안']];
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -120,7 +129,13 @@
     const l = K.toLunar(ds);
     return l && (st.lunar === 'all' || l.day === 1 || l.day === 15) ? `${l.leap ? '윤' : ''}${l.month}.${l.day}` : '';
   }
-  const timeText = (e) => (isMulti(e) ? `${shortDate(e.date)} ~ ${shortDate(e.endDate)}` : e.start ? `${e.start}–${e.end || ''}` : '종일');
+  const timeText = (e) => (isMulti(e) ? `${shortDate(e.date)} ~ ${shortDate(e.endDate)}` : e.start ? `${e.start}–${e.end || ''}` : '하루 종일');
+  // 할 일 날짜: "12월 20일 (토) · 3일 뒤"
+  function whenText(ds) {
+    const n = dayDiff(todayStr(), ds);
+    const rel = n === 0 ? '오늘' : n === 1 ? '내일' : n === -1 ? '어제' : n > 0 ? `${n}일 뒤` : `${-n}일 지남`;
+    return `${shortDate(ds)} (${WD_NAMES[parseYmd(ds).getDay()]}) · ${rel}`;
+  }
 
   // 반복 일정 한 회차만 / 이후 / 전체 바꾸기 (PC 화면과 같은 규칙)
   function changeOccurrence(occ, scope, changes, label) {
@@ -194,6 +209,40 @@
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     const meta = $('meta[name="theme-color"]');
     if (meta) meta.content = dark ? '#16181d' : '#ffffff';
+    applyLook(dark);
+  }
+
+  /* ───────── 꾸미기 (나만의 앱) ───────── */
+  const LOOKS = [
+    ['basic', '기본', '#4c6ef5', ''],
+    ['lavender', '라벤더', '#7048e8', '#f4f1fd'],
+    ['forest', '숲', '#2f9e44', '#eff7f1'],
+    ['sunset', '노을', '#f76707', '#fdf3ec'],
+    ['ocean', '바다', '#1098ad', '#ecf7f9'],
+    ['rose', '장미', '#e64980', '#fdf0f5'],
+    ['mono', '흑백', '#343a40', '#f1f3f5'],
+  ];
+  const loadLook = () => { try { return Object.assign({ preset: 'basic', accent: '', name: '', dim: 35, blur: 0 }, JSON.parse(localStorage.getItem(LOOK_KEY) || '{}')); } catch (e) { return { preset: 'basic', accent: '', name: '', dim: 35, blur: 0 }; } };
+  let look = loadLook();
+  const saveLook = () => { localStorage.setItem(LOOK_KEY, JSON.stringify(look)); applyTheme(); };
+  function applyLook(dark) {
+    const root = document.documentElement.style;
+    const preset = LOOKS.find((l) => l[0] === look.preset) || LOOKS[0];
+    const accent = look.accent || preset[2];
+    if (accent === LOOKS[0][2] && !look.accent) { root.removeProperty('--accent'); root.removeProperty('--accent-weak'); }
+    else {
+      root.setProperty('--accent', dark ? `color-mix(in srgb, ${accent} 75%, #fff)` : accent);
+      root.setProperty('--accent-weak', `color-mix(in srgb, ${accent} ${dark ? 22 : 12}%, var(--panel))`);
+    }
+    if (preset[3] && !dark) root.setProperty('--bg', preset[3]); else root.removeProperty('--bg');
+    const bg = localStorage.getItem(BG_KEY);
+    document.body.classList.toggle('has-bg', !!bg);
+    if (bg) {
+      root.setProperty('--bg-img', `url("${bg}")`);
+      root.setProperty('--bg-dim', String((look.dim ?? 35) / 100));
+      root.setProperty('--bg-blur', `${look.blur || 0}px`);
+    } else root.removeProperty('--bg-img');
+    document.title = look.name || '나의 일정';
   }
 
   function setDate(ds) {
@@ -295,7 +344,7 @@
       <div class="d-head">
         <div class="d-week">
           <button class="ws-nav" data-week="-7" aria-label="이전 주">‹</button>
-          ${weekStrip(ds)}
+          <div class="ws-viewport"><div class="ws-track">${weekStrip(ds)}</div></div>
           <button class="ws-nav" data-week="7" aria-label="다음 주">›</button>
         </div>
         ${hol || lunar ? `<div class="d-info">${hol ? `<span class="hol">${esc(hol)}</span>` : ''}${lunar ? `<span class="lunar">음력 ${lunar}</span>` : ''}</div>` : ''}
@@ -315,7 +364,8 @@
     const gm = $('[data-goto-more]', main);
     if (gm) gm.onclick = () => { ui.tab = 'more'; localStorage.setItem(TAB_KEY, 'more'); render(); };
     for (const b of $$('.ws-day', main)) b.onclick = () => { setDate(b.dataset.date); render(); };
-    for (const b of $$('[data-week]', main)) b.onclick = () => { setDate(shiftYmd(ds, +b.dataset.week)); render(); };
+    for (const b of $$('[data-week]', main)) b.onclick = () => slideWeek(+b.dataset.week > 0 ? 1 : -1);
+    bindWeekSwipe($('.ws-viewport', main));
     for (const b of $$('.d-ev, .ad-chip', main)) {
       const inst = evs.find((x) => x.id === b.dataset.id);
       b.onclick = (e) => { e.stopPropagation(); if (suppressClick) return; if (inst) openEventSheet(inst); };
@@ -328,6 +378,7 @@
           dur: timedEv ? Math.max(toMin(inst.end || inst.start) - toMin(inst.start), SNAP) : 60,
           grab: timedEv ? (e.clientY - r.top) / HOUR * 60 : 0,
           onDrop: (t) => moveEventTo(inst, t),
+          onInput: () => backToInput(inst),
           cancelLabel: inst.repeat ? '놓으면 이 날만 삭제' : '놓으면 삭제',
           onCancel: () => deleteEventQuick(inst),
         };
@@ -352,6 +403,60 @@
       const s = clamp(Math.floor(y / HOUR * 2) * 30, 0, 23 * 60);
       openEventSheet({ date: ds, start: toHM(s), end: toHM(Math.min(s + 60, 23 * 60 + 59)) }, true);
     };
+  }
+
+  /* ───────── 주 넘기기 (손가락을 따라 움직이고 미끄러지듯 넘어감) ───────── */
+  let weekBusy = false;
+  function slideWeek(dir) {
+    const track = $('.ws-track', main);
+    if (!track || weekBusy) { setDate(shiftYmd(ui.date, 7 * dir)); render(); return; }
+    weekBusy = true;
+    const w = track.offsetWidth || 300;
+    track.style.transition = 'transform .17s ease-in, opacity .17s ease-in';
+    track.style.transform = `translateX(${-dir * w * 0.9}px)`;
+    track.style.opacity = '0';
+    const grid = $('.d-grid', main);
+    if (grid) { grid.style.transition = 'opacity .17s'; grid.style.opacity = '.35'; }
+    setTimeout(() => {
+      setDate(shiftYmd(ui.date, 7 * dir));
+      render();
+      const t2 = $('.ws-track', main);
+      const g2 = $('.d-grid', main);
+      if (t2) {
+        t2.style.transition = 'none';
+        t2.style.transform = `translateX(${dir * w * 0.6}px)`;
+        t2.style.opacity = '0';
+        void t2.offsetWidth;
+        t2.style.transition = 'transform .28s cubic-bezier(.2,.8,.2,1), opacity .22s ease-out';
+        t2.style.transform = '';
+        t2.style.opacity = '';
+      }
+      if (g2) { g2.classList.remove('grid-in-l', 'grid-in-r'); void g2.offsetWidth; g2.classList.add(dir > 0 ? 'grid-in-l' : 'grid-in-r'); }
+      setTimeout(() => { weekBusy = false; }, 280);
+    }, 170);
+  }
+  function bindWeekSwipe(vp) {
+    if (!vp) return;
+    const track = $('.ws-track', vp);
+    let sx = null, sy = null, dx = 0, horiz = null;
+    vp.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; dx = 0; horiz = null; track.style.transition = 'none'; }, { passive: true });
+    vp.addEventListener('touchmove', (e) => {
+      if (sx === null) return;
+      dx = e.touches[0].clientX - sx;
+      const dy = e.touches[0].clientY - sy;
+      if (horiz === null && Math.hypot(dx, dy) > 6) horiz = Math.abs(dx) > Math.abs(dy);
+      if (!horiz) return;
+      track.style.transform = `translateX(${dx}px)`;
+      track.style.opacity = String(1 - Math.min(Math.abs(dx) / vp.offsetWidth, 0.6));
+    }, { passive: true });
+    vp.addEventListener('touchend', () => {
+      if (sx === null) return;
+      sx = null;
+      if (horiz && Math.abs(dx) > 50) { slideWeek(dx < 0 ? 1 : -1); return; }
+      track.style.transition = 'transform .22s cubic-bezier(.2,.8,.2,1), opacity .2s';
+      track.style.transform = '';
+      track.style.opacity = '';
+    });
   }
 
   /* ───────── 달력 화면 ───────── */
@@ -380,12 +485,15 @@
     const evs = eventsOn(ds);
     const tasks = state.tasks.filter((t) => t.date === ds).sort((a, b) => a.done - b.done);
     const hol = holidayOf(ds);
+    const agTime = (e) => (isMulti(e) ? `<b>${shortDate(e.date).replace('월 ', '/').replace('일', '')}~${shortDate(e.endDate).replace('월 ', '/').replace('일', '')}</b><small>며칠 동안</small>`
+      : e.start ? `<b>${esc(e.start)}</b><small>${esc(e.end || '')}</small>` : '<b>하루</b><small>종일</small>');
     const rows = evs.map((e) => `<button class="ag-row" data-ev="${e.id}" style="--c:${e.color || COLORS[0]}">
-        <span class="ag-time">${esc(timeText(e))}</span>
-        <span class="ag-title">${esc(e.title)}${e.repeat ? ' <span class="rp">↻</span>' : ''}${e.location ? `<small>${esc(e.location)}</small>` : ''}</span>
+        <span class="ag-time">${agTime(e)}</span>
+        <span class="ag-title">${esc(e.title)}${e.repeat ? ' <span class="rp">↻</span>' : ''}${e.location ? `<small>📍 ${esc(e.location)}</small>` : ''}</span>
       </button>`).join('') + tasks.map((t) => `<div class="ag-row ag-task ${t.done ? 'done' : ''}" data-task="${t.id}">
-        <button class="chk" aria-label="완료">${t.done ? '✓' : ''}</button><span class="ag-title">${esc(t.title)}</span>
+        <button class="chk" aria-label="완료">${t.done ? '✓' : ''}</button><span class="ag-title">${esc(t.title)}<small>할 일</small></span>
       </div>`).join('');
+    const counts = [evs.length ? `일정 ${evs.length}` : '', tasks.length ? `할 일 ${tasks.length}` : ''].filter(Boolean).join(' · ');
 
     main.innerHTML = `
       <div class="mo">
@@ -393,30 +501,58 @@
         <div class="mo-week">${heads}</div>
         <div class="mo-grid">${cells}</div>
       </div>
-      <section class="mo-agenda">
-        <div class="ag-head"><b>${esc(formatDateKo(ds))}</b>${relKo(ds) ? `<span class="rel">${relKo(ds)}</span>` : ''}${hol ? `<span class="hol">${esc(hol)}</span>` : ''}
-          <button class="ag-open" data-open-day>하루 보기 ›</button></div>
-        ${rows || '<p class="ag-empty">일정이 없습니다</p>'}
+      <section class="mo-agenda" data-for="${ds}">
+        <div class="ag-head">
+          <div class="ag-date"><b>${esc(formatDateKo(ds))}</b>${relKo(ds) ? `<span class="rel">${relKo(ds)}</span>` : ''}${hol ? `<span class="hol">${esc(hol)}</span>` : ''}
+            <small>${counts || '비어 있음'}</small></div>
+        </div>
+        <div class="ag-actions">
+          <button class="ag-btn" data-open-day><span aria-hidden="true">🕘</span> 시간표로 보기</button>
+          <button class="ag-btn primary" data-add-day>+ 이 날에 추가</button>
+        </div>
+        ${rows || '<button class="ag-empty" data-add-day>이 날은 비어 있어요. 눌러서 일정을 넣어 보세요</button>'}
+        ${rows ? '<p class="ag-hint">꾹 눌러 위 달력의 다른 날짜로 끌면 옮겨져요</p>' : ''}
       </section>`;
 
     for (const b of $$('.mo-cell', main)) b.onclick = () => {
+      if (suppressClick) return;
       if (b.dataset.date === ui.date) { ui.tab = 'day'; localStorage.setItem(TAB_KEY, 'day'); ui.scrolledFor = null; render(); return; }
       ui.date = b.dataset.date;
       if (ui.date.slice(0, 7) !== ui.month) ui.month = ui.date.slice(0, 7);
       ui.scrolledFor = null;
       render();
+      // 고른 날 목록이 화면 아래에 가려 있으면 보이게 내려 줌
+      const ag = $('.mo-agenda', main);
+      if (ag) {
+        ag.classList.add('ag-in');
+        const mr = main.getBoundingClientRect();
+        if (ag.getBoundingClientRect().top > mr.bottom - 160) main.scrollTo({ top: ag.offsetTop - 120, behavior: 'smooth' });
+      }
     };
     for (const b of $$('[data-mon]', main)) b.onclick = () => shiftMonth(+b.dataset.mon);
-    $('[data-open-day]', main).onclick = () => { ui.tab = 'day'; localStorage.setItem(TAB_KEY, 'day'); render(); };
-    for (const r of $$('[data-ev]', main)) r.onclick = () => { const inst = evs.find((x) => x.id === r.dataset.ev); if (inst) openEventSheet(inst); };
+    $('[data-open-day]', main).onclick = () => { ui.tab = 'day'; localStorage.setItem(TAB_KEY, 'day'); ui.scrolledFor = null; render(); };
+    for (const b of $$('[data-add-day]', main)) b.onclick = () => openFabMenu(ds);
+    for (const r of $$('[data-ev]', main)) {
+      const inst = evs.find((x) => x.id === r.dataset.ev);
+      r.onclick = () => { if (suppressClick) return; if (inst) openEventSheet(inst); };
+      // 꾹 눌러 달력의 다른 날짜로 옮기기
+      if (inst) pressDrag(r, () => ({
+        title: inst.title, color: inst.color, el: r, dur: 60, grab: 0,
+        onDrop: (t) => moveEventTo(inst, t),
+        cancelLabel: inst.repeat ? '놓으면 이 날만 삭제' : '놓으면 삭제',
+        onCancel: () => deleteEventQuick(inst),
+      }));
+    }
     for (const r of $$('[data-task]', main)) {
       $('.chk', r).onclick = () => { const t = findTask(state, r.dataset.task); if (t) toggleTask(t.id, !t.done); };
       $('.ag-title', r).onclick = () => { const t = findTask(state, r.dataset.task); if (t) openTaskSheet(t); };
     }
   }
   /* ───────── 날짜 고르기 (위쪽 날짜를 누르면) ───────── */
-  function openDatePicker() {
-    let view = ui.date.slice(0, 7);
+  // onPick 없으면 하루 화면을 그 날짜로. opts.none: "날짜 없음" 버튼, opts.title: 위 안내
+  function openDatePicker(onPick, cur, opts = {}) {
+    const sel = cur === undefined ? ui.date : cur;
+    let view = (sel || todayStr()).slice(0, 7);
     openSheet('<div class="dp"></div>', (m) => {
       const box = $('.dp', m);
       const draw = () => {
@@ -433,12 +569,12 @@
           const ds = ymd(d);
           const has = eventsOn(ds).length || state.tasks.some((t) => t.date === ds && !t.done);
           const hol = holidayOf(ds);
-          const cls = ['dp-d', d.getMonth() !== mo - 1 ? 'other' : '', ds === today ? 'today' : '', ds === ui.date ? 'on' : '',
+          const cls = ['dp-d', d.getMonth() !== mo - 1 ? 'other' : '', ds === today ? 'today' : '', ds === sel ? 'on' : '',
             d.getDay() === 0 || hol ? 'sun' : d.getDay() === 6 ? 'sat' : '', has ? 'has' : ''].join(' ');
           cells += `<button class="${cls}" data-date="${ds}" aria-label="${formatDateKo(ds)}">${d.getDate()}</button>`;
         }
         const heads = [0, 1, 2, 3, 4, 5, 6].map((k) => (k + ws) % 7).map((w) => `<span class="${w === 0 ? 'sun' : w === 6 ? 'sat' : ''}">${WD_NAMES[w]}</span>`).join('');
-        box.innerHTML = `
+        box.innerHTML = `${opts.title ? `<p class="dp-title">${esc(opts.title)}</p>` : ''}
           <div class="dp-head">
             <button class="dp-nav" data-m="-1" aria-label="이전 달">‹</button>
             <h2>${y}년 ${mo}월</h2>
@@ -446,12 +582,13 @@
           </div>
           <div class="dp-wd">${heads}</div>
           <div class="dp-grid">${cells}</div>
-          <div class="sheet-actions"><button class="btn ghost" data-pick="${todayStr()}">오늘로</button><span class="sp"></span><button class="btn ghost" data-close>닫기</button></div>`;
+          <div class="sheet-actions"><button class="btn ghost" data-pick="${todayStr()}">${onPick ? '오늘' : '오늘로'}</button>${opts.none ? '<button class="btn ghost" data-pick="">날짜 없음</button>' : ''}<span class="sp"></span><button class="btn ghost" data-close>닫기</button></div>`;
         for (const b of $$('.dp-nav', box)) b.onclick = () => { view = ymd(new Date(y, mo - 1 + +b.dataset.m, 1)).slice(0, 7); draw(); };
         for (const b of $$('[data-date], [data-pick]', box)) b.onclick = () => {
           closeSheet();
-          setDate(b.dataset.date || b.dataset.pick);
-          render();
+          const picked = b.dataset.date || b.dataset.pick || null;
+          if (onPick) onPick(picked);
+          else { setDate(picked); render(); }
         };
         const cl = $('[data-close]', box);
         if (cl) cl.onclick = () => closeSheet();
@@ -532,12 +669,13 @@
     const row = (t) => {
       const subs = t.subs || [];
       const sd = subs.filter((x) => x.done).length;
-      const dateCls = !t.date ? '' : t.date < today && !t.done ? 'late' : t.date === today ? 'now' : '';
+      const dateCls = !t.date ? 'none' : t.date < today && !t.done ? 'late' : t.date === today ? 'now' : '';
       return `<div class="tk ${t.done ? 'done' : ''}" data-id="${t.id}">
         <button class="chk" aria-label="${t.done ? '완료 취소' : '완료'}">${t.done ? '✓' : ''}</button>
         <div class="tk-body">
+          <button class="tk-date ${dateCls}" data-date-of="${t.id}" aria-label="날짜 바꾸기">📅 ${t.date ? esc(whenText(t.date)) : '날짜 정하기'}</button>
           <div class="tk-title">${esc(t.title)}</div>
-          <div class="tk-meta">${t.date ? `<span class="${dateCls}">${relKo(t.date) || shortDate(t.date)}</span>` : ''}${t.repeat ? `<span>↻ ${esc(K.repeatLabel(t.repeat, t.date || today))}</span>` : ''}${subs.length ? `<span>☰ ${sd}/${subs.length}</span>` : ''}${t.memo ? '<span>메모</span>' : ''}</div>
+          <div class="tk-meta">${t.repeat ? `<span>↻ ${esc(K.repeatLabel(t.repeat, t.date || today))}</span>` : ''}${subs.length ? `<span>☰ ${sd}/${subs.length}</span>` : ''}${t.memo ? '<span>메모</span>' : ''}</div>
         </div>
       </div>`;
     };
@@ -553,33 +691,95 @@
     for (const b of $$('[data-f]', main)) b.onclick = () => { ui.taskFilter = b.dataset.f; render(); };
     for (const r of $$('.tk', main)) {
       $('.chk', r).onclick = () => { const t = findTask(state, r.dataset.id); if (t) toggleTask(t.id, !t.done); };
-      $('.tk-body', r).onclick = () => { const t = findTask(state, r.dataset.id); if (t) openTaskSheet(t); };
+      $('.tk-body', r).onclick = (e) => {
+        const t = findTask(state, r.dataset.id);
+        if (!t) return;
+        // 날짜를 누르면 날짜만 바로 바꾸기
+        if (e.target.closest('.tk-date')) {
+          openDatePicker((d) => {
+            if (d === t.date) return;
+            mutate(d ? `"${t.title}" → ${whenText(d)}` : `"${t.title}" 날짜를 뺐습니다`, (s) => {
+              const x = findTask(s, t.id);
+              if (x) { x.date = d; if (!d) x.repeat = null; }
+            });
+          }, t.date || null, { none: true, title: `"${t.title}" 날짜` });
+          return;
+        }
+        openTaskSheet(t);
+      };
     }
   }
 
   /* ───────── 더보기 화면 ───────── */
+  // 많이 쓰는 AI: [키, 이름, 색, 여는 주소, 주소에 질문을 담을 수 있는지]
+  const AI_APPS = [
+    ['chatgpt', 'ChatGPT', '#10a37f', 'https://chatgpt.com/?q=', true],
+    ['gemini', 'Gemini', '#4285f4', 'https://gemini.google.com/app', false],
+    ['claude', 'Claude', '#d97757', 'https://claude.ai/new?q=', true],
+    ['perplexity', 'Perplexity', '#20808d', 'https://www.perplexity.ai/search?q=', true],
+  ];
+  const AI_MODELS = [
+    ['claude-opus-5-5', 'Claude Opus 5.5 (가장 똑똑함)'],
+    ['claude-sonnet-5-5', 'Claude Sonnet 5.5 (빠르고 저렴)'],
+    ['claude-haiku-5-5', 'Claude Haiku 5.5 (가장 빠르고 저렴)'],
+  ];
+  const loadMai = () => { try { return Object.assign({ app: '' }, JSON.parse(localStorage.getItem(MAI_KEY) || '{}')); } catch (e) { return { app: '' }; } };
+  const saveMai = (m) => localStorage.setItem(MAI_KEY, JSON.stringify(m));
+  const aiCfg = () => { try { return Object.assign({ key: '', model: AI_MODELS[0][0] }, JSON.parse(localStorage.getItem(AI_KEY) || '{}')); } catch (e) { return { key: '', model: AI_MODELS[0][0] }; } };
+  const currentAi = () => {
+    const app = loadMai().app;
+    if (app === 'direct' && aiCfg().key) return 'direct';
+    return AI_APPS.some((a) => a[0] === app) ? app : 'chatgpt';
+  };
+  const aiName = (k = currentAi()) => (k === 'direct' ? 'Claude (바로 연결)' : (AI_APPS.find((a) => a[0] === k) || AI_APPS[0])[1]);
+  const aiTiles = (cur) => AI_APPS.map(([k, n, c]) => `<button type="button" class="ai-tile ${cur === k ? 'on' : ''}" data-ai="${k}" style="--c:${c}"><i>${n[0]}</i><span>${n}</span></button>`).join('')
+    + (aiCfg().key ? `<button type="button" class="ai-tile ${cur === 'direct' ? 'on' : ''}" data-ai="direct" style="--c:#d97757"><i>⚡</i><span>Claude 바로</span></button>` : '');
+
   function renderMore() {
     const st = state.settings;
     const cfg = syncCfg;
+    const ai = aiCfg();
+    const cur = loadMai().app ? currentAi() : '';
+    const bg = localStorage.getItem(BG_KEY);
     main.innerHTML = `
       <section class="mo-card">
-        <h3>여러 기기에서 같이 쓰기 (동기화)</h3>
-        <p class="muted">${cfg.token ? esc(syncStatus.text || '연결됨') : 'PC와 같은 일정을 보려면 비공개 GitHub 저장소와 토큰을 넣으세요. PC 화면에서 이미 연결했다면 같은 값을 넣으면 됩니다.'}</p>
-        <label>저장소 <input name="repo" placeholder="아이디/저장소이름" value="${esc(cfg.repo || '')}" autocapitalize="off"></label>
-        <label>토큰 <input name="token" type="password" placeholder="github_pat_…" value="${esc(cfg.token || '')}" autocapitalize="off"></label>
-        <div class="btns">
-          <button class="btn primary" data-act="sync-save">${cfg.token ? '저장하고 동기화' : '연결'}</button>
-          ${cfg.token ? '<button class="btn" data-act="sync-now">지금 동기화</button><button class="btn ghost" data-act="sync-off">끊기</button>' : ''}
-        </div>
+        <h3>✨ AI 도우미</h3>
+        <p class="muted">자주 쓰는 AI를 골라 두세요. <b>+ 버튼 → AI에게 부탁하기</b>로 "다음 주 운동 3번 넣어줘" 같은 부탁을 하면, 고른 AI가 열리고 받은 답을 붙여넣으면 바로 일정으로 들어가요. 가입·키 없이 쓸 수 있어요.</p>
+        <div class="ai-tiles">${aiTiles(cur)}</div>
+        <details class="adv" ${ai.key ? 'open' : ''}><summary>Claude API 키로 바로 연결 (고급)</summary>
+          <p class="muted">키를 넣으면 앱을 오가지 않고 이 화면에서 바로 답을 받아요. PC 화면의 AI 연결과 같은 키를 씁니다. 사용한 만큼 요금이 나와요.</p>
+          <label>API 키 <input name="aikey" type="password" placeholder="sk-ant-…" value="${esc(ai.key)}" autocapitalize="off" autocomplete="off"></label>
+          <label>모델 <select name="aimodel">${AI_MODELS.map(([id, l]) => `<option value="${id}" ${id === ai.model ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+          <div class="btns"><button class="btn primary" data-act="ai-save">저장</button>${ai.key ? '<button class="btn ghost" data-act="ai-off">키 지우기</button>' : ''}</div>
+        </details>
       </section>
-      <section class="mo-card">
-        <h3>화면</h3>
-        <label>테마
+      <section class="mo-card look">
+        <h3>🎨 꾸미기 (나만의 앱)</h3>
+        <div class="look-presets">${LOOKS.map(([k, n, c, b]) => `<button type="button" class="lp ${look.preset === k && !look.accent ? 'on' : ''}" data-look="${k}" style="--c:${c};--b:${b || '#f4f5f7'}"><i></i><span>${n}</span></button>`).join('')}</div>
+        <div><span class="lbl">강조 색 (직접 고르기)</span><div class="colors" data-accent></div></div>
+        <div class="drop-file" data-drop role="button" tabindex="0">
+          ${bg ? `<img src="${bg}" alt="">` : '<span class="df-ic" aria-hidden="true">🖼️</span>'}
+          <b>${bg ? '배경 사진 바꾸기' : '배경 사진 넣기'}</b>
+          <small>사진이나 테마 파일(.json)을 여기로 끌어다 놓거나, 눌러서 고르세요</small>
+          <input type="file" accept="image/*,.json,application/json" hidden>
+        </div>
+        ${bg ? `<label>배경 어둡게 <input type="range" name="dim" min="0" max="80" value="${look.dim}"></label>
+          <label>배경 흐리게 <input type="range" name="blur" min="0" max="16" value="${look.blur}"></label>` : ''}
+        <label>밝기
           <select name="theme">
             <option value="system" ${st.theme === 'system' ? 'selected' : ''}>휴대폰 설정 따르기</option>
             <option value="light" ${st.theme === 'light' ? 'selected' : ''}>밝게</option>
             <option value="dark" ${st.theme === 'dark' ? 'selected' : ''}>어둡게</option>
           </select></label>
+        <label>앱 이름 <input name="appname" placeholder="나의 일정" value="${esc(look.name)}" maxlength="20"></label>
+        <div class="btns">
+          <button class="btn" data-act="look-export">내 테마를 파일로 저장</button>
+          ${bg ? '<button class="btn ghost" data-act="bg-off">배경 사진 빼기</button>' : ''}
+          <button class="btn ghost" data-act="look-reset">처음 모양으로</button>
+        </div>
+      </section>
+      <section class="mo-card">
+        <h3>입력</h3>
         <label>숫자만 쓴 1~6시 ("3시 기상")
           <select name="smallHour">
             <option value="am" ${st.smallHour === 'am' ? 'selected' : ''}>오전 (3시 → 03:00)</option>
@@ -590,17 +790,61 @@
       <section class="mo-card">
         <h3>기타</h3>
         <div class="btns">
-          <button class="btn" data-act="undo">마지막 작업 되돌리기</button>
+          <button class="btn" data-act="restore">🗑 최근 삭제한 것 되살리기</button>
           <button class="btn" data-act="pc">PC 화면으로 보기</button>
         </div>
-        <p class="muted">휴지통, 백업, 템플릿, AI 도우미는 PC 화면에 있습니다. 홈 화면에 추가하면 앱처럼 열립니다 (아이폰: 공유 → 홈 화면에 추가).</p>
-      </section>`;
+        <p class="muted">지운 것은 30분 안에 골라서 되살릴 수 있어요. 홈 화면에 추가하면 앱처럼 열립니다 (아이폰: 공유 → 홈 화면에 추가).</p>
+      </section>
+      <details class="mo-card adv sync-card">
+        <summary>PC와 같은 일정 보기 (동기화 · 고급)${cfg.token ? ` <span class="pill">${esc(syncStatus.text || '연결됨')}</span>` : ''}</summary>
+        <p class="muted">${cfg.token ? '연결되어 있어요.' : 'GitHub를 쓰는 경우에만 필요해요. 비공개 저장소와 토큰을 넣으면 PC 화면과 같은 일정이 보여요.'}</p>
+        <label>저장소 <input name="repo" placeholder="아이디/저장소이름" value="${esc(cfg.repo || '')}" autocapitalize="off"></label>
+        <label>토큰 <input name="token" type="password" placeholder="github_pat_…" value="${esc(cfg.token || '')}" autocapitalize="off"></label>
+        <div class="btns">
+          <button class="btn primary" data-act="sync-save">${cfg.token ? '저장하고 동기화' : '연결'}</button>
+          ${cfg.token ? '<button class="btn" data-act="sync-now">지금 동기화</button><button class="btn ghost" data-act="sync-off">끊기</button>' : ''}
+        </div>
+      </details>`;
     const f = (n) => $(`[name="${n}"]`, main);
+    // AI
+    for (const b of $$('[data-ai]', main)) b.onclick = () => { saveMai({ app: b.dataset.ai }); toast(`${aiName(b.dataset.ai)}을(를) 쓸게요`); render(); };
+    $('[data-act="ai-save"]', main).onclick = () => {
+      const key = f('aikey').value.trim();
+      if (!/^sk-/.test(key)) { toast('Anthropic API 키(sk-ant-…)를 넣어 주세요'); return; }
+      const c = aiCfg();
+      c.key = key; c.model = f('aimodel').value;
+      localStorage.setItem(AI_KEY, JSON.stringify(c));
+      saveMai({ app: 'direct' });
+      toast('Claude를 바로 연결했어요');
+      render();
+    };
+    const aiOff = $('[data-act="ai-off"]', main);
+    if (aiOff) aiOff.onclick = () => { const c = aiCfg(); c.key = ''; localStorage.setItem(AI_KEY, JSON.stringify(c)); if (loadMai().app === 'direct') saveMai({ app: 'claude' }); render(); };
+    // 꾸미기
+    for (const b of $$('[data-look]', main)) b.onclick = () => { look.preset = b.dataset.look; look.accent = ''; saveLook(); render(); };
+    colorRow($('[data-accent]', main), look.accent || (LOOKS.find((l) => l[0] === look.preset) || LOOKS[0])[2], (c) => { look.accent = c; saveLook(); for (const p of $$('.lp', main)) p.classList.remove('on'); });
+    const drop = $('[data-drop]', main);
+    const fileIn = $('input[type="file"]', drop);
+    drop.onclick = (e) => { if (e.target !== fileIn) fileIn.click(); };
+    drop.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileIn.click(); } };
+    fileIn.onchange = () => { handleLookFile(fileIn.files[0]); fileIn.value = ''; };
+    drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+    drop.ondragleave = () => drop.classList.remove('over');
+    drop.ondrop = (e) => { e.preventDefault(); e.stopPropagation(); drop.classList.remove('over'); handleLookFile(e.dataTransfer.files[0]); };
+    for (const n of ['dim', 'blur']) if (f(n)) f(n).oninput = () => { look[n] = +f(n).value; localStorage.setItem(LOOK_KEY, JSON.stringify(look)); applyTheme(); };
+    f('appname').onchange = () => { look.name = f('appname').value.trim(); saveLook(); toast(look.name ? `앱 이름: ${look.name}` : '앱 이름을 기본으로'); };
+    $('[data-act="look-export"]', main).onclick = exportLook;
+    const bgOff = $('[data-act="bg-off"]', main);
+    if (bgOff) bgOff.onclick = () => { localStorage.removeItem(BG_KEY); applyTheme(); render(); toast('배경 사진을 뺐습니다'); };
+    $('[data-act="look-reset"]', main).onclick = () => { look = { preset: 'basic', accent: '', name: '', dim: 35, blur: 0 }; localStorage.removeItem(BG_KEY); saveLook(); render(); toast('처음 모양으로 돌렸습니다'); };
     f('theme').onchange = (e) => mutate(null, (s) => { s.settings.theme = e.target.value; });
+    // 입력
     f('smallHour').onchange = (e) => mutate(null, (s) => { s.settings.smallHour = e.target.value; });
     f('nowLine').onchange = (e) => mutate(null, (s) => { s.settings.nowLine = e.target.checked; });
-    $('[data-act="undo"]', main).onclick = undo;
+    // 기타
+    $('[data-act="restore"]', main).onclick = openRecentDeleted;
     $('[data-act="pc"]', main).onclick = () => { localStorage.setItem('schedule.view', 'pc'); location.href = 'index.html'; };
+    // 동기화
     $('[data-act="sync-save"]', main).onclick = async () => {
       const repo = f('repo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/$/, '');
       const token = f('token').value.trim();
@@ -620,6 +864,300 @@
     const off = $('[data-act="sync-off"]', main);
     if (off) off.onclick = () => { syncCfg = {}; localStorage.removeItem(SYNC_KEY); setSyncStatus('', ''); render(); };
   }
+
+  // 사진 → 배경, .json → 테마
+  function handleLookFile(file) {
+    if (!file) return;
+    if (/^image\//.test(file.type)) {
+      shrinkImage(file).then((url) => {
+        try { localStorage.setItem(BG_KEY, url); } catch (e) { toast('사진이 너무 커서 저장하지 못했습니다'); return; }
+        applyTheme();
+        if (ui.tab === 'more') render();
+        toast('배경 사진을 바꿨습니다');
+      }).catch(() => toast('사진을 읽지 못했습니다'));
+      return;
+    }
+    if (/\.json$/i.test(file.name) || file.type === 'application/json') {
+      file.text().then((txt) => {
+        const t = JSON.parse(txt);
+        if (!t || t.type !== 'schedule-theme') throw new Error('not theme');
+        look = Object.assign(loadLook(), {
+          preset: LOOKS.some((l) => l[0] === t.preset) ? t.preset : 'basic',
+          accent: /^#[0-9a-f]{6}$/i.test(t.accent || '') ? t.accent : '',
+          name: typeof t.name === 'string' && t.name !== '내 테마' ? t.name.slice(0, 20) : look.name,
+          dim: Number.isFinite(t.dim) ? clamp(t.dim, 0, 80) : 35,
+          blur: Number.isFinite(t.blur) ? clamp(t.blur, 0, 16) : 0,
+        });
+        if (typeof t.bg === 'string' && t.bg.startsWith('data:image/')) { try { localStorage.setItem(BG_KEY, t.bg); } catch (e) { toast('배경 사진이 너무 커서 빼고 적용했습니다'); } }
+        saveLook();
+        if (ui.tab === 'more') render();
+        toast('테마를 적용했습니다');
+      }).catch(() => toast('이 앱의 테마 파일이 아닙니다'));
+      return;
+    }
+    toast('사진이나 테마 파일(.json)만 넣을 수 있어요');
+  }
+  function shrinkImage(file, max = 1280) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width * k));
+        c.height = Math.max(1, Math.round(img.height * k));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL('image/jpeg', 0.82));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('image')); };
+      img.src = url;
+    });
+  }
+  function exportLook() {
+    const data = { type: 'schedule-theme', version: 1, name: look.name || '내 테마', preset: look.preset, accent: look.accent, dim: look.dim, blur: look.blur, bg: localStorage.getItem(BG_KEY) || '' };
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+    a.download = `${(look.name || '내 테마').replace(/[\\/:*?"<>|]/g, '')}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+    toast('테마 파일을 저장했어요. 다른 기기에서 꾸미기에 끌어다 놓으면 같은 모양이 돼요');
+  }
+  // 더보기 화면 어디에 놓아도 사진·테마 파일을 받음
+  document.addEventListener('dragover', (e) => { if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault(); });
+  document.addEventListener('drop', (e) => {
+    if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+    e.preventDefault();
+    if (ui.tab === 'more') handleLookFile(e.dataTransfer.files[0]);
+    else toast('사진·테마 파일은 더보기 → 꾸미기에 놓아 주세요');
+  });
+
+  /* ───────── 최근 삭제한 것 (30분) ───────── */
+  function openRecentDeleted() {
+    const since = Date.now() - 30 * 60 * 1000;
+    const list = state.trash.filter((t) => t.item && (t.at || 0) >= since);
+    const ago = (at) => { const mi = Math.max(0, Math.round((Date.now() - at) / 60000)); return mi < 1 ? '방금' : `${mi}분 전`; };
+    const desc = (t) => (t.kind === 'event'
+      ? `일정 · ${shortDate(t.item.date)} ${t.item.start || '하루 종일'}`
+      : `할 일${t.item.date ? ` · ${shortDate(t.item.date)}` : ''}`);
+    openSheet(`<h2>최근 삭제한 것</h2>
+      <p class="muted">30분 안에 지운 것을 골라서 되살릴 수 있어요.${state.trash.length > list.length ? ' 더 오래된 것은 PC 화면의 휴지통에 있어요.' : ''}</p>
+      ${list.length ? `<div class="rd-list">${list.map((t, i) => `<label class="rd"><input type="checkbox" data-i="${i}"><span class="rd-body"><b>${esc(t.item.title)}</b><small>${esc(desc(t))} · ${ago(t.at)} 지움</small></span></label>`).join('')}</div>`
+        : '<p class="ag-empty">30분 안에 지운 것이 없어요.</p>'}
+      <div class="sheet-actions">
+        <button class="btn ghost" data-act="last">마지막 작업 되돌리기</button><span class="sp"></span>
+        ${list.length ? '<button class="btn primary" data-act="rs" disabled>되살리기</button>' : '<button class="btn ghost" data-close>닫기</button>'}
+      </div>`, (m) => {
+      const btn = $('[data-act="rs"]', m);
+      const picked = () => $$('input[data-i]:checked', m).map((x) => list[+x.dataset.i]);
+      for (const c of $$('input[data-i]', m)) c.onchange = () => { const n = picked().length; btn.disabled = !n; btn.textContent = n ? `${n}개 되살리기` : '되살리기'; };
+      if (btn) btn.onclick = () => {
+        const items = picked();
+        if (!items.length) return;
+        closeSheet();
+        mutate(`${items.length === 1 ? `"${items[0].item.title}"을(를)` : `${items.length}개를`} 되살렸습니다`, (s) => {
+          for (const t of items) {
+            s.trash = s.trash.filter((x) => !(x.item && x.item.id === t.item.id && x.at === t.at));
+            const key = t.kind === 'event' ? 'events' : 'tasks';
+            if (!s[key].some((y) => y.id === t.item.id)) s[key].push(t.item);
+          }
+        });
+      };
+      $('[data-act="last"]', m).onclick = () => { closeSheet(); undo(); };
+    });
+  }
+
+  /* ───────── + 버튼: 일정 / 할 일 / AI ───────── */
+  function openFabMenu(date = ui.date) {
+    const isTasks = ui.tab === 'tasks';
+    const items = [
+      ['event', '🗓️', '일정 추가', `${isTasks ? '' : `${shortDate(date)} · `}시간·장소 정하기`],
+      ['task', '☑️', '할 일 추가', '날짜가 없어도 돼요'],
+      ['ai', '✨', 'AI에게 부탁하기', `${aiName()}로 일정 짜기·추천 받기`],
+    ];
+    if (isTasks) items.unshift(items.splice(1, 1)[0]);
+    openSheet(`<h2>무엇을 추가할까요?</h2>
+      <div class="add-menu">${items.map(([k, ic, t, d]) => `<button class="am ${k}" data-add="${k}"><i aria-hidden="true">${ic}</i><span><b>${t}</b><small>${esc(d)}</small></span></button>`).join('')}</div>`, (m) => {
+      $('[data-add="event"]', m).onclick = () => openEventSheet({ date, start: null }, true);
+      $('[data-add="task"]', m).onclick = () => openTaskSheet({ date: isTasks ? null : date }, true);
+      $('[data-add="ai"]', m).onclick = () => openAiSheet(date);
+    });
+  }
+
+  /* ───────── AI에게 부탁하기 ───────── */
+  const AI_EXAMPLES = ['다음 주 평일 저녁에 운동 3번 넣어줘', '이번 주말 1박 2일 여행 일정 짜줘', '내일 할 일을 시간대별로 나눠줘', '시험 공부 계획 2주치 세워줘'];
+  const loadPending = () => {
+    try { const p = JSON.parse(localStorage.getItem(AI_PENDING) || 'null'); return p && Date.now() - p.at < 3 * 3600 * 1000 ? p : null; } catch (e) { return null; }
+  };
+  function buildAiPrompt(ask, date) {
+    const today = todayStr();
+    const wd = (ds) => WD_NAMES[parseYmd(ds).getDay()];
+    const lines = [];
+    for (let i = -1; i < 15 && lines.length < 40; i++) {
+      const ds = shiftYmd(today, i);
+      for (const e of eventsOn(ds)) lines.push(`- ${ds} (${wd(ds)}) ${e.start && !isMulti(e) ? `${e.start}-${e.end || ''}` : '하루종일'} ${e.title}${e.location ? ` @${e.location}` : ''}`);
+    }
+    const tasks = state.tasks.filter((t) => !t.done).slice(0, 15).map((t) => `- ${t.date || '날짜없음'} ${t.title}`);
+    return `나는 일정 관리 앱을 쓰고 있어. 아래 내 일정을 참고해서 부탁을 들어줘.
+오늘: ${today} (${wd(today)})${date && date !== today ? `\n지금 보고 있는 날: ${date} (${wd(date)})` : ''}
+
+[내 일정 (어제부터 2주)]
+${lines.slice(0, 40).join('\n') || '- 없음'}
+
+[할 일]
+${tasks.join('\n') || '- 없음'}
+
+[부탁]
+${ask}
+
+[답하는 방법 - 꼭 지켜 줘]
+넣을 일정과 할 일을 아래 형식으로 한 줄에 하나씩 써 줘. 이미 있는 일정과 시간이 겹치지 않게 해 줘.
+일정: YYYY-MM-DD HH:MM-HH:MM 제목 @장소
+일정: YYYY-MM-DD 하루종일 제목
+할일: YYYY-MM-DD 제목
+(장소가 없으면 @장소는 빼고, 날짜가 없는 할 일은 "할일: 날짜없음 제목")
+형식에 맞춘 줄들을 먼저 쓰고, 이유나 설명은 그 아래에 짧게 써 줘.`;
+  }
+  // AI 답에서 "일정: 2026-12-20 19:00-20:00 헬스 @동네 헬스장" 같은 줄만 골라냄
+  function parseAiAnswer(text) {
+    const out = [];
+    const pd = (d) => { const m = d.match(/(\d{4})-(\d{1,2})-(\d{1,2})/); if (!m) return null; const s = `${m[1]}-${pad(+m[2])}-${pad(+m[3])}`; return ymd(parseYmd(s)) === s ? s : null; };
+    const pt = (t) => { if (!t) return null; const [h, mi] = t.split(':').map(Number); return h >= 0 && h < 24 && mi >= 0 && mi < 60 ? toHM(h * 60 + mi) : null; };
+    for (const raw of String(text || '').split(/\r?\n/)) {
+      const l = raw.replace(/[*`_#>]/g, '').replace(/^\s*(?:[-•·▪]|\d+[.)])\s*/, '').trim();
+      const m = l.match(/^(일정|할\s*일)\s*[:：]\s*(\d{4}-\d{1,2}-\d{1,2}|날짜\s*없음)(?:\s*~\s*(\d{4}-\d{1,2}-\d{1,2}))?\s*(?:(\d{1,2}:\d{2})\s*[-~–—]\s*(\d{1,2}:\d{2})|(\d{1,2}:\d{2})|하루\s*종일|종일)?\s*(.*)$/);
+      if (!m) continue;
+      const kind = m[1].startsWith('일정') ? 'event' : 'task';
+      const date = /없음/.test(m[2]) ? null : pd(m[2]);
+      if (kind === 'event' && !date) continue;
+      const endDate = m[3] ? pd(m[3]) : null;
+      let start = pt(m[4] || m[6]);
+      let end = pt(m[5]);
+      if (start && (!end || toMin(end) <= toMin(start))) end = toHM(Math.min(toMin(start) + 60, 23 * 60 + 59));
+      let title = (m[7] || '').trim();
+      let location = '';
+      const at = title.match(/\s*@\s*([^@]+)$/);
+      if (at) { location = at[1].trim(); title = title.slice(0, at.index).trim(); }
+      title = title.replace(/^[-–—:\s]+/, '').trim();
+      if (!title) continue;
+      out.push({ kind, date, endDate: endDate && date && endDate > date ? endDate : null, start: kind === 'event' ? start : null, end: kind === 'event' ? end : null, title, location });
+    }
+    return out;
+  }
+  async function askClaude(prompt) {
+    const c = aiCfg();
+    const mod = await import(window.__AI_SDK_URL || 'https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.22.0/+esm');
+    const Anthropic = mod.default || mod.Anthropic;
+    const client = new Anthropic({ apiKey: c.key, dangerouslyAllowBrowser: true });
+    const p = {
+      model: c.model,
+      max_tokens: 8000,
+      output_config: { effort: 'low' },
+      system: '당신은 사용자의 일정 관리 앱 안에 있는 도우미입니다. 한국어로 답하고, 사용자가 정한 답 형식을 정확히 지키세요.',
+      messages: [{ role: 'user', content: prompt }],
+    };
+    // 안전 분류기가 거절하면 서버가 다른 모델로 다시 시도 (Haiku에는 없음)
+    if (c.model !== 'claude-haiku-5-5') { p.betas = ['server-side-fallback-2026-07-01']; p.fallbacks = 'default'; }
+    let msg;
+    try { msg = await client.beta.messages.create(p); } catch (err) {
+      if (err && err.status === 401) throw new Error('API 키가 올바르지 않습니다. 더보기 → AI 도우미에서 확인해 주세요');
+      if (err && err.status === 429) throw new Error('요청이 많습니다. 잠시 후 다시 해 주세요');
+      throw new Error(err && err.message ? err.message : '연결할 수 없습니다');
+    }
+    if (msg.stop_reason === 'refusal') throw new Error('AI가 이 부탁에는 답하지 않았습니다');
+    return msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  }
+  function openAiSheet(date = ui.date) {
+    const pending = loadPending();
+    let app = currentAi();
+    openSheet(`<h2>✨ AI에게 부탁하기</h2>
+      <textarea name="ask" rows="3" placeholder="무엇을 도와드릴까요? 예: 다음 주 평일 저녁에 운동 3번 넣어줘">${esc(pending ? pending.ask : '')}</textarea>
+      <div class="ai-ex">${AI_EXAMPLES.map((x) => `<button type="button" data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      <div><span class="lbl">어떤 AI에게 물어볼까요?</span><div class="ai-tiles small">${aiTiles(app)}</div></div>
+      <button class="btn primary wide" data-act="ask"></button>
+      <div class="ai-step2" ${pending && app !== 'direct' ? '' : 'hidden'}>
+        <p class="muted"><b>②</b> AI가 답하면 <b>답 전체를 복사</b>해서 아래에 붙여넣으세요. 일정으로 바꿔 드려요.</p>
+        <textarea name="answer" rows="4" placeholder="AI 답을 여기에 붙여넣기"></textarea>
+        <div class="btns"><button type="button" class="btn" data-act="clip">📋 복사한 답 붙여넣기</button></div>
+      </div>
+      <div class="ai-result"></div>`, (m) => {
+      const f = (n) => $(`[name="${n}"]`, m);
+      const askBtn = $('[data-act="ask"]', m);
+      const label = () => { askBtn.textContent = app === 'direct' ? '⚡ 바로 물어보기' : `① ${aiName(app)} 열어서 물어보기`; };
+      label();
+      for (const b of $$('[data-ex]', m)) b.onclick = () => { f('ask').value = b.dataset.ex; f('ask').focus(); };
+      for (const b of $$('[data-ai]', m)) b.onclick = () => {
+        app = b.dataset.ai;
+        saveMai({ app });
+        for (const x of $$('[data-ai]', m)) x.classList.toggle('on', x === b);
+        label();
+      };
+      const showResult = (text) => {
+        const items = parseAiAnswer(text);
+        const box = $('.ai-result', m);
+        if (!text.trim()) { box.innerHTML = ''; return; }
+        if (!items.length) { box.innerHTML = '<p class="ai-none">답에서 "일정: 날짜 시간 제목" 형식의 줄을 찾지 못했어요. AI에게 "형식대로 다시 써 줘"라고 해 보세요.</p>'; return; }
+        const clash = (it) => it.kind === 'event' && it.start && eventsOn(it.date).some((e) => e.start && !isMulti(e) && toMin(e.start) < toMin(it.end) && toMin(e.end || e.start) > toMin(it.start));
+        box.innerHTML = `<p class="lbl">넣을 것 ${items.length}개 (빼고 싶은 것은 체크 해제)</p>
+          ${items.map((it, i) => `<label class="ai-item ${it.kind}"><input type="checkbox" data-i="${i}" checked>
+            <span class="ai-when">${it.date ? esc(`${shortDate(it.date)} (${WD_NAMES[parseYmd(it.date).getDay()]})`) : '날짜 없음'}<small>${it.kind === 'task' ? '할 일' : it.endDate ? `~${esc(shortDate(it.endDate))}` : it.start ? `${it.start}–${it.end}` : '하루 종일'}</small></span>
+            <span class="ai-what"><b>${esc(it.title)}</b>${it.location ? `<small>📍 ${esc(it.location)}</small>` : ''}${clash(it) ? '<em>⚠ 다른 일정과 겹쳐요</em>' : ''}</span></label>`).join('')}
+          <button class="btn primary wide" data-act="add-ai">선택한 것 넣기</button>`;
+        const addBtn = $('[data-act="add-ai"]', box);
+        const sync = () => { const n = $$('input[data-i]:checked', box).length; addBtn.disabled = !n; addBtn.textContent = n ? `선택한 ${n}개 넣기` : '넣을 것을 골라 주세요'; };
+        for (const c of $$('input[data-i]', box)) c.onchange = sync;
+        sync();
+        addBtn.onclick = () => {
+          const chosen = $$('input[data-i]:checked', box).map((c) => items[+c.dataset.i]);
+          if (!chosen.length) return;
+          localStorage.removeItem(AI_PENDING);
+          closeSheet();
+          mutate(`AI 제안 ${chosen.length}개를 넣었습니다`, (s) => {
+            for (const it of chosen) {
+              if (it.kind === 'task') s.tasks.push({ id: uid(), title: it.title, done: false, date: it.date, memo: '', props: {}, repeat: null });
+              else s.events.push({ id: uid(), title: it.title, date: it.date, endDate: it.endDate, start: it.start, end: it.end, location: it.location, color: COLORS[4], memo: 'AI 제안', props: {}, repeat: null, exdates: [] });
+            }
+          });
+          const first = chosen.find((it) => it.date);
+          if (first && ui.tab !== 'tasks') { setDate(first.date); render(); }
+        };
+      };
+      f('answer').addEventListener('input', () => showResult(f('answer').value));
+      $('[data-act="clip"]', m).onclick = async () => {
+        try { const t = await navigator.clipboard.readText(); f('answer').value = t; showResult(t); }
+        catch (e) { f('answer').focus(); toast('입력칸을 길게 눌러 "붙여넣기" 해 주세요'); }
+      };
+      askBtn.onclick = async () => {
+        const ask = f('ask').value.trim();
+        if (!ask) { toast('무엇을 부탁할지 써 주세요'); f('ask').focus(); return; }
+        const prompt = buildAiPrompt(ask, date);
+        if (app === 'direct') {
+          askBtn.disabled = true;
+          askBtn.textContent = 'AI가 생각하는 중…';
+          try { const text = await askClaude(prompt); f('answer').value = text; $('.ai-step2', m).hidden = false; showResult(text); }
+          catch (err) { toast(err.message); }
+          finally { askBtn.disabled = false; label(); }
+          return;
+        }
+        const a = AI_APPS.find((x) => x[0] === app) || AI_APPS[0];
+        let copied = false;
+        try { await navigator.clipboard.writeText(prompt); copied = true; } catch (e) { /* 복사 못 함 */ }
+        const withQ = a[4] && encodeURIComponent(prompt).length < 7000;
+        localStorage.setItem(AI_PENDING, JSON.stringify({ ask, date, app, at: Date.now() }));
+        $('.ai-step2', m).hidden = false;
+        window.open(withQ ? a[3] + encodeURIComponent(prompt) : a[3], '_blank');
+        toast(withQ ? `${a[1]}에 질문을 넣어 열었어요` : copied ? `질문을 복사했어요. ${a[1]}에 붙여넣어 보내세요` : `${a[1]}을(를) 열었어요`);
+      };
+    });
+  }
+  // AI 앱에 다녀오면 붙여넣기 창을 다시 열어 줌
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || sheetOpen) return;
+    const p = loadPending();
+    if (p && p.app !== 'direct' && Date.now() - p.at < 3600 * 1000) openAiSheet(p.date);
+  });
 
   /* ───────── 아래에서 올라오는 창 ───────── */
   const wrap = $('#m-sheet-wrap');
@@ -686,15 +1224,16 @@
       <h2>${isNew ? '새 일정' : '일정'}</h2>
       <input class="big" name="title" placeholder="${isNew ? '제목 (문장도 됨: 오후 3시 치과 @강남)' : '제목'}" value="${esc(ev.title || '')}">
       ${isNew ? '<p class="t-parsed" hidden></p>' : ''}
-      <div class="f-row"><label class="row"><input type="checkbox" name="allday" ${allDay ? 'checked' : ''}> 종일</label>
-        <label class="row"><input type="checkbox" name="multi" ${multi ? 'checked' : ''}> 여러 날</label></div>
-      <div class="f-row"><label>날짜 <input type="date" name="date" value="${ev.date || ui.date}"></label>
-        <label class="end-date" ${multi ? '' : 'hidden'}>끝나는 날 <input type="date" name="endDate" value="${ev.endDate || ev.date || ui.date}"></label></div>
-      <div class="f-row times" ${allDay ? 'hidden' : ''}><label>시작 <input type="time" name="start" value="${ev.start || '09:00'}" step="300"></label>
+      <div class="seg mode-seg">${MODES.map(([k, l]) => `<button type="button" data-mode="${k}">${l}</button>`).join('')}</div>
+      <div class="f-row"><label><span class="date-lbl">날짜</span> <input type="date" name="date" value="${ev.date || ui.date}"></label>
+        <label class="end-date" hidden>끝나는 날 <input type="date" name="endDate" value="${ev.endDate || shiftYmd(ev.date || ui.date, 1)}"></label></div>
+      <label class="row multi-time" hidden><input type="checkbox" name="multiTime" ${multi && ev.start ? 'checked' : ''}> 시작·끝 시각도 정하기</label>
+      <div class="f-row times" hidden><label>시작 <input type="time" name="start" value="${ev.start || '09:00'}" step="300"></label>
         <label>끝 <input type="time" name="end" value="${ev.end || '10:00'}" step="300"></label></div>
-      <label>장소 <input name="location" value="${esc(ev.location || '')}" placeholder="(선택)"></label>
+      <div class="loc-box"><label>장소 <input name="location" value="${esc(ev.location || '')}" placeholder="어디서? (예: 강남역)" autocomplete="off"></label>
+        <div class="loc-sug"></div></div>
       <label>반복 <select name="repeat">${repeatOptions(ev.repeat, ev.seriesDate || ev.date || ui.date)}</select></label>
-      <div class="colors">${COLORS.map((c) => `<button type="button" class="sw ${c === color ? 'on' : ''}" data-c="${c}" style="--c:${c}" aria-label="색"></button>`).join('')}</div>
+      <div class="color-box"><span class="lbl">색</span><div class="colors"></div></div>
       <label>메모 <textarea name="memo" rows="3">${esc(ev.memo || '')}</textarea></label>
       <div class="sheet-actions">
         ${isNew ? '' : '<button class="btn danger" data-act="del">삭제</button>'}
@@ -704,12 +1243,31 @@
       </div>`, (m) => {
       const f = (n) => $(`[name="${n}"]`, m);
       let pick = color;
-      for (const b of $$('.sw', m)) b.onclick = () => { pick = b.dataset.c; $$('.sw', m).forEach((x) => x.classList.toggle('on', x === b)); };
-      f('allday').onchange = () => { $('.times', m).hidden = f('allday').checked; };
-      f('multi').onchange = () => {
-        $('.end-date', m).hidden = !f('multi').checked;
-        if (f('multi').checked && f('endDate').value <= f('date').value) f('endDate').value = shiftYmd(f('date').value, 1);
+      colorRow($('.colors', m), color, (c) => { pick = c; });
+      // 시간 정하기 / 하루 종일 / 며칠 동안
+      let mode = multi ? 'multi' : allDay ? 'allday' : 'time';
+      const refresh = () => {
+        for (const b of $$('[data-mode]', m)) b.classList.toggle('on', b.dataset.mode === mode);
+        $('.end-date', m).hidden = mode !== 'multi';
+        $('.multi-time', m).hidden = mode !== 'multi';
+        $('.times', m).hidden = !(mode === 'time' || (mode === 'multi' && f('multiTime').checked));
+        $('.date-lbl', m).textContent = mode === 'multi' ? '시작하는 날' : '날짜';
+        if (mode === 'multi' && f('endDate').value <= f('date').value) f('endDate').value = shiftYmd(f('date').value, 1);
       };
+      const setMode = (k) => { mode = k; refresh(); };
+      for (const b of $$('[data-mode]', m)) b.onclick = () => setMode(b.dataset.mode);
+      f('multiTime').onchange = refresh;
+      f('date').addEventListener('change', refresh);
+      refresh();
+      // 전에 갔던 장소 추천
+      const drawPlaces = () => {
+        const q = f('location').value.trim();
+        const list = recentPlaces(q);
+        $('.loc-sug', m).innerHTML = list.length ? `<span class="lbl">${q ? '비슷한 장소' : '전에 갔던 곳'}</span>${list.map((p) => `<button type="button" class="place" data-place="${esc(p.name)}"><b>📍 ${esc(p.name)}</b><small>${esc(placeWhen(p))}</small></button>`).join('')}` : '';
+        for (const b of $$('[data-place]', m)) b.onclick = () => { f('location').value = b.dataset.place; drawPlaces(); };
+      };
+      f('location').addEventListener('input', drawPlaces);
+      drawPlaces();
       if (isNew) { const ti = f('title'); setTimeout(() => { if (sheetOpen && ti.isConnected) ti.focus(); }, 200); }
       let curRep = ev.repeat || null;
       // 새 일정: 제목에 "오후 3시 치과 @강남"처럼 쓰면 입력칸과 같은 결과가 되도록 나머지 칸을 채움
@@ -722,13 +1280,14 @@
         const got = [];
         f('title').value = r.title;
         if (r.date) { f('date').value = r.date; got.push(shortDate(r.date)); }
-        if (r.endDate) { f('multi').checked = true; f('endDate').value = r.endDate; $('.end-date', m).hidden = false; got.push(`~${shortDate(r.endDate)}`); }
+        if (r.endDate) { f('endDate').value = r.endDate; setMode('multi'); got.push(`~${shortDate(r.endDate)}`); }
         if (r.start) {
-          f('allday').checked = false; $('.times', m).hidden = false;
+          if (mode === 'multi') f('multiTime').checked = true; else mode = 'time';
           f('start').value = r.start; f('end').value = r.end || toHM(Math.min(toMin(r.start) + 60, 23 * 60 + 59));
+          refresh();
           got.push(`${f('start').value}–${f('end').value}`);
         }
-        if (r.location) { f('location').value = r.location; got.push('@' + r.location); }
+        if (r.location) { f('location').value = r.location; drawPlaces(); got.push('@' + r.location); }
         if (r.repeat) { curRep = r.repeat; f('repeat').innerHTML = repeatOptions(r.repeat, f('date').value); got.push('↻ ' + K.repeatLabel(r.repeat, f('date').value)); }
         const note = $('.t-parsed', m);
         if (note) { note.textContent = `문장에서 채움: ${got.join(' · ')}`; note.hidden = false; }
@@ -738,10 +1297,10 @@
         applyTitle();
         const title = f('title').value.trim() || '(제목 없음)';
         const date = f('date').value || ui.date;
-        const ad = f('allday').checked;
+        const ad = mode === 'allday' || (mode === 'multi' && !f('multiTime').checked);
         let start = ad ? null : f('start').value || '09:00';
         let end = ad ? null : f('end').value || '10:00';
-        const endDate = f('multi').checked && f('endDate').value > date ? f('endDate').value : null;
+        const endDate = mode === 'multi' && f('endDate').value > date ? f('endDate').value : null;
         if (!ad && !endDate && toMin(end) <= toMin(start)) end = toHM(Math.min(toMin(start) + 60, 23 * 60 + 59));
         const changes = { title, date, endDate, start, end, location: f('location').value.trim(), color: pick, memo: f('memo').value, repeat: repeatFrom(f('repeat').value, date, curRep) };
         if (!isNew && occ.repeat) {
@@ -763,7 +1322,7 @@
           scopeSheet('반복 일정 삭제', (scope) => changeOccurrence(occ, scope, null, { one: '이 날만 삭제했습니다', after: '이 날부터 삭제했습니다', all: '반복 전체를 삭제했습니다' }[scope]));
         } else {
           closeSheet();
-          mutate(`"${ev.title}" 삭제 (PC 화면 휴지통에서 복구 가능)`, (s) => { s.events = s.events.filter((x) => x.id !== ev.id); });
+          mutate(`"${ev.title}" 삭제 · 더보기에서 30분 안에 되살릴 수 있어요`, (s) => { s.events = s.events.filter((x) => x.id !== ev.id); });
         }
       };
     });
@@ -833,14 +1392,79 @@
     const r = parseText(v);
     const chips = [`<span class="qp ${r.type}">${r.type === 'task' ? '할 일' : '일정'}</span>`];
     if (r.date) chips.push(`<span>${esc(r.endDate ? `${shortDate(r.date)}~${shortDate(r.endDate)}` : `${shortDate(r.date)} ${relKo(r.date)}`)}</span>`);
-    if (r.type === 'event') chips.push(`<span>${r.start ? `${r.start}–${r.end}` : '종일'}</span>`);
+    if (r.type === 'event') chips.push(`<span>${r.start ? `${r.start}–${r.end}` : '하루 종일'}</span>`);
     if (r.location) chips.push(`<span>@${esc(r.location)}</span>`);
     if (r.repeat) chips.push(`<span>↻ ${esc(K.repeatLabel(r.repeat, r.date || todayStr()))}</span>`);
     chips.push(`<b>${esc(r.title || v)}</b>`);
+    // "@" 뒤를 쓰는 중이면 전에 갔던 장소 추천
+    const at = v.match(/@([^@]*)$/);
+    if (at && r.type === 'event') {
+      const list = recentPlaces(at[1]).slice(0, 4);
+      if (list.length) chips.push(`<div class="qp-places">${list.map((p) => `<button type="button" class="place" data-qplace="${esc(p.name)}"><b>📍 ${esc(p.name)}</b><small>${esc(placeWhen(p))}</small></button>`).join('')}</div>`);
+    }
     if (ui.tab !== 'tasks') chips.push('<div class="qp-drag"><span class="grip-dots" aria-hidden="true"></span>끌어서 원하는 시간·날짜에 놓기 <em>또는 추가</em></div>');
     box.innerHTML = chips.join('');
     box.hidden = false;
     box.classList.toggle('draggable', ui.tab !== 'tasks');
+    for (const b of $$('[data-qplace]', box)) {
+      b.onpointerdown = (e) => e.stopPropagation(); // 장소 누르기는 끌기가 아님
+      b.onclick = (e) => {
+        e.stopPropagation();
+        quickIn.value = quickIn.value.replace(/@([^@]*)$/, `@${b.dataset.qplace} `);
+        updateQuickPreview();
+        quickIn.focus();
+      };
+    }
+  }
+
+  // 전에 쓴 장소: 최근에 간 곳부터 (앞으로 갈 곳은 뒤에)
+  function recentPlaces(q = '') {
+    const today = todayStr();
+    const map = new Map();
+    for (const e of state.events) {
+      const name = (e.location || '').trim();
+      if (!name) continue;
+      const p = map.get(name) || { name, past: '', next: '', n: 0 };
+      p.n++;
+      if (e.date <= today) { if (e.date > p.past) p.past = e.date; } else if (!p.next || e.date < p.next) p.next = e.date;
+      map.set(name, p);
+    }
+    const qq = q.trim().toLowerCase();
+    return [...map.values()]
+      .filter((p) => !qq || (p.name.toLowerCase().includes(qq) && p.name.toLowerCase() !== qq))
+      .sort((a, b) => (b.past || '').localeCompare(a.past || '') || (a.next || '9').localeCompare(b.next || '9'))
+      .slice(0, 6);
+  }
+  function placeWhen(p) {
+    const n = p.n > 1 ? ` · ${p.n}번` : '';
+    if (p.past) {
+      const d = dayDiff(p.past, todayStr());
+      if (d === 0) return `오늘 일정 장소${n}`;
+      return `${d === 1 ? '어제' : `${shortDate(p.past)}에`} 갔던 곳${n}`;
+    }
+    return `${relKo(p.next) || `${shortDate(p.next)}에`} 갈 곳${n}`;
+  }
+
+  // 색 고르기: 추천 색 + 직접 고른 색 + 무지개 버튼(아무 색)
+  const loadCustomColors = () => { try { const a = JSON.parse(localStorage.getItem(MCOLORS_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
+  function colorRow(box, cur, onPick) {
+    const draw = () => {
+      const list = [...PALETTE, ...loadCustomColors().filter((c) => !PALETTE.includes(c))];
+      if (cur && !list.includes(cur)) list.push(cur);
+      box.innerHTML = list.map((c) => `<button type="button" class="sw ${c === cur ? 'on' : ''}" data-c="${c}" style="--c:${c}" aria-label="색 ${c}"></button>`).join('')
+        + `<label class="sw-any" title="원하는 색 고르기" aria-label="원하는 색 고르기"><input type="color" value="${/^#[0-9a-f]{6}$/i.test(cur || '') ? cur : '#4c6ef5'}"></label>`;
+      for (const b of $$('[data-c]', box)) b.onclick = () => { cur = b.dataset.c; onPick(cur); draw(); };
+      const inp = $('input[type="color"]', box);
+      inp.oninput = () => { cur = inp.value; onPick(cur); for (const b of $$('.sw', box)) b.classList.remove('on'); inp.parentNode.style.setProperty('--c', cur); inp.parentNode.classList.add('on'); };
+      inp.onchange = () => {
+        cur = inp.value;
+        const cs = [cur, ...loadCustomColors().filter((c) => c !== cur)].filter((c) => !PALETTE.includes(c)).slice(0, 6);
+        localStorage.setItem(MCOLORS_KEY, JSON.stringify(cs));
+        onPick(cur);
+        draw();
+      };
+    };
+    draw();
   }
   quickIn.addEventListener('input', updateQuickPreview);
 
@@ -921,6 +1545,9 @@
     }
     const el = document.elementFromPoint(x, y);
     if (!el) return null;
+    // 입력칸 위에 놓으면 다시 입력칸으로 (만들던 자리로 되돌리기)
+    const qb = el.closest('#m-quick');
+    if (qb && drag.onInput) return { type: 'input', el: qb };
     const cols = el.closest('.d-cols');
     if (cols) {
       const r = cols.getBoundingClientRect();
@@ -957,6 +1584,7 @@
       if (t && t.el) t.el.classList.add('drop-on');
       $('small', drag.ghost).textContent = !t ? '여기서 놓으면 제자리로'
         : t.type === 'cancel' ? (drag.cancelLabel || '놓으면 취소')
+        : t.type === 'input' ? '놓으면 입력칸으로 되돌리기'
         : `${shortDate(t.date)}로 옮기기`;
     }
   }
@@ -964,6 +1592,7 @@
   // 화면 위·아래 끝에 가까이 가면 저절로 스크롤
   function autoScroll() {
     if (!drag) return;
+    if (drag.target && drag.target.type === 'input') { requestAnimationFrame(autoScroll); return; }
     const r = main.getBoundingClientRect();
     const edge = 64;
     let dy = 0;
@@ -1002,6 +1631,7 @@
     setTimeout(() => { suppressClick = false; }, 400);
     if (back) return;
     if (d.target.type === 'cancel') { if (d.onCancel) d.onCancel(); }
+    else if (d.target.type === 'input') d.onInput();
     else d.onDrop(d.target);
   }
   document.addEventListener('pointermove', (e) => { if (drag) moveDrag(e.clientX, e.clientY); });
@@ -1024,9 +1654,17 @@
     if (inst.repeat) changeOccurrence(inst, 'one', changes, `${label} (이 날만)`);
     else mutate(label, (s) => { const x = findEvent(s, inst.id); if (x) Object.assign(x, changes); });
   }
+  // 시간표에 넣은 일정을 입력칸으로 되돌림: 일정에서 빠지고 글자는 입력칸에 (다시 끌어서 넣을 수 있음)
+  function backToInput(inst) {
+    const text = inst.title + (inst.location ? ` @${inst.location}` : '');
+    if (inst.repeat) changeOccurrence(inst, 'one', null, `"${inst.title}" 이 날만 빼서 입력칸으로 되돌렸습니다`);
+    else mutate(`"${inst.title}"을(를) 입력칸으로 되돌렸습니다`, (s) => { s.events = s.events.filter((x) => x.id !== inst.id); });
+    quickIn.value = text;
+    updateQuickPreview();
+  }
   function deleteEventQuick(inst) {
     if (inst.repeat) changeOccurrence(inst, 'one', null, `"${inst.title}" 이 날만 삭제했습니다`);
-    else mutate(`"${inst.title}" 삭제 (PC 화면 휴지통에서 복구 가능)`, (s) => { s.events = s.events.filter((x) => x.id !== inst.id); });
+    else mutate(`"${inst.title}" 삭제 · 더보기에서 30분 안에 되살릴 수 있어요`, (s) => { s.events = s.events.filter((x) => x.id !== inst.id); });
   }
   function taskToEvent(task, t) {
     if (t.type === 'day') { mutate(`할 일을 ${shortDate(t.date)}로 옮겼습니다`, (s) => { const x = findTask(s, task.id); if (x) x.date = t.date; }); return; }
@@ -1170,13 +1808,10 @@
     if (ui.tab === 'day') openDatePicker();
     else if (ui.tab === 'month') openMonthPicker();
   };
-  $('#m-fab').onclick = () => {
-    if (ui.tab === 'tasks') openTaskSheet({ date: null }, true);
-    else openEventSheet({ date: ui.date, start: null }, true);
-  };
+  $('#m-fab').onclick = () => openFabMenu(ui.date);
   // 하루 화면: 좌우로 밀면 전날/다음날, 달력: 이전/다음 달
   let touch = null;
-  main.addEventListener('touchstart', (e) => { const t = e.touches[0]; touch = { x: t.clientX, y: t.clientY, at: Date.now() }; }, { passive: true });
+  main.addEventListener('touchstart', (e) => { if (e.target.closest('.d-week, .ag-row, .drop-file, input, textarea')) { touch = null; return; } const t = e.touches[0]; touch = { x: t.clientX, y: t.clientY, at: Date.now() }; }, { passive: true });
   main.addEventListener('touchend', (e) => {
     if (!touch) return;
     const t = e.changedTouches[0];
