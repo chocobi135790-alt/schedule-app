@@ -592,7 +592,8 @@
     const color = ev.color || COLORS[0];
     openSheet(`
       <h2>${isNew ? '새 일정' : '일정'}</h2>
-      <input class="big" name="title" placeholder="제목" value="${esc(ev.title || '')}">
+      <input class="big" name="title" placeholder="${isNew ? '제목 (문장도 됨: 오후 3시 치과 @강남)' : '제목'}" value="${esc(ev.title || '')}">
+      ${isNew ? '<p class="t-parsed" hidden></p>' : ''}
       <div class="f-row"><label class="row"><input type="checkbox" name="allday" ${allDay ? 'checked' : ''}> 종일</label>
         <label class="row"><input type="checkbox" name="multi" ${multi ? 'checked' : ''}> 여러 날</label></div>
       <div class="f-row"><label>날짜 <input type="date" name="date" value="${ev.date || ui.date}"></label>
@@ -618,7 +619,31 @@
         if (f('multi').checked && f('endDate').value <= f('date').value) f('endDate').value = shiftYmd(f('date').value, 1);
       };
       if (isNew) { const ti = f('title'); setTimeout(() => { if (sheetOpen && ti.isConnected) ti.focus(); }, 200); }
+      let curRep = ev.repeat || null;
+      // 새 일정: 제목에 "오후 3시 치과 @강남"처럼 쓰면 입력칸과 같은 결과가 되도록 나머지 칸을 채움
+      const applyTitle = () => {
+        if (!isNew) return;
+        const v = f('title').value.trim();
+        if (!v) return;
+        const r = P.parse(v, { baseDate: f('date').value || ui.date, smallHourPm: state.settings.smallHour !== 'am' });
+        if (!(r.hasDate || r.hasTime || r.location || r.repeat || r.endDate) || !r.title) return;
+        const got = [];
+        f('title').value = r.title;
+        if (r.date) { f('date').value = r.date; got.push(shortDate(r.date)); }
+        if (r.endDate) { f('multi').checked = true; f('endDate').value = r.endDate; $('.end-date', m).hidden = false; got.push(`~${shortDate(r.endDate)}`); }
+        if (r.start) {
+          f('allday').checked = false; $('.times', m).hidden = false;
+          f('start').value = r.start; f('end').value = r.end || toHM(Math.min(toMin(r.start) + 60, 23 * 60 + 59));
+          got.push(`${f('start').value}–${f('end').value}`);
+        }
+        if (r.location) { f('location').value = r.location; got.push('@' + r.location); }
+        if (r.repeat) { curRep = r.repeat; f('repeat').innerHTML = repeatOptions(r.repeat, f('date').value); got.push('↻ ' + K.repeatLabel(r.repeat, f('date').value)); }
+        const note = $('.t-parsed', m);
+        if (note) { note.textContent = `문장에서 채움: ${got.join(' · ')}`; note.hidden = false; }
+      };
+      if (isNew) f('title').addEventListener('change', applyTitle);
       $('[data-act="save"]', m).onclick = () => {
+        applyTitle();
         const title = f('title').value.trim() || '(제목 없음)';
         const date = f('date').value || ui.date;
         const ad = f('allday').checked;
@@ -626,7 +651,7 @@
         let end = ad ? null : f('end').value || '10:00';
         const endDate = f('multi').checked && f('endDate').value > date ? f('endDate').value : null;
         if (!ad && !endDate && toMin(end) <= toMin(start)) end = toHM(Math.min(toMin(start) + 60, 23 * 60 + 59));
-        const changes = { title, date, endDate, start, end, location: f('location').value.trim(), color: pick, memo: f('memo').value, repeat: repeatFrom(f('repeat').value, date, ev.repeat || null) };
+        const changes = { title, date, endDate, start, end, location: f('location').value.trim(), color: pick, memo: f('memo').value, repeat: repeatFrom(f('repeat').value, date, curRep) };
         if (!isNew && occ.repeat) {
           scopeSheet('반복 일정 수정', (scope) => changeOccurrence(occ, scope, changes, { one: '이 날만 바꿨습니다', after: '이 날부터 바꿨습니다', all: '반복 전체를 바꿨습니다' }[scope]));
           return;
@@ -705,6 +730,8 @@
   const parseText = (v) => {
     const r = P.parse(v, { baseDate: ui.date, smallHourPm: state.settings.smallHour !== 'am' });
     if (ui.tab === 'tasks' && r.type !== 'task') { r.type = 'task'; if (!r.hasDate) r.date = null; }
+    // 오늘·달력 화면에서는 "할일:"로 시작하지 않으면 + 버튼과 같이 보고 있는 날짜의 일정
+    else if (ui.tab !== 'tasks' && r.type === 'task' && !r.forcedType) { r.type = 'event'; r.date = r.date || ui.date; }
     return r;
   };
   function updateQuickPreview() {
@@ -744,7 +771,7 @@
         started = true;
         const opts = getOpts(e);
         cleanup();
-        if (opts) beginDrag(opts, last);
+        if (opts) beginDrag(opts, last, x0, y0);
       };
       const onMove = (m) => {
         last = m;
@@ -766,8 +793,10 @@
     });
   }
 
-  function beginDrag(opts, e) {
-    drag = Object.assign({ x: e.clientX, y: e.clientY, target: null, grab: 0, dur: 60 }, opts);
+  function beginDrag(opts, e, x0, y0) {
+    const src = opts.el || $('#m-quick-preview');
+    const sr = src.getBoundingClientRect();
+    drag = Object.assign({ x: e.clientX, y: e.clientY, x0: x0 ?? e.clientX, y0: y0 ?? e.clientY, target: null, grab: 0, dur: 60, home: { x: sr.left + sr.width / 2, y: sr.top + sr.height / 2 } }, opts);
     const g = document.createElement('div');
     g.className = 'm-ghost';
     g.style.setProperty('--c', opts.color || COLORS[0]);
@@ -834,7 +863,7 @@
     } else {
       if (ind) ind.remove();
       if (t && t.el) t.el.classList.add('drop-on');
-      $('small', drag.ghost).textContent = !t ? '시간표나 날짜 위에 놓으세요'
+      $('small', drag.ghost).textContent = !t ? '여기서 놓으면 제자리로'
         : t.type === 'cancel' ? (drag.cancelLabel || '놓으면 취소')
         : `${shortDate(t.date)}로 옮기기`;
     }
@@ -856,17 +885,30 @@
     const d = drag;
     drag = null;
     if (!d) return;
-    d.ghost.remove();
+    // 거의 안 움직였으면 (잘못 누른 것) 아무것도 안 바꿈
+    if (Math.hypot(d.x - d.x0, d.y - d.y0) < 14) cancel = true;
+    const back = cancel || !d.target;
     const ind = $('.d-drop');
     if (ind) ind.remove();
     for (const x of $$('.drop-on')) x.classList.remove('drop-on');
-    if (d.el) d.el.classList.remove('lifted');
     document.body.classList.remove('m-dragging');
+    if (back) {
+      // 원래 자리로 미끄러져 돌아감
+      const g = d.ghost;
+      const h = g.offsetHeight;
+      $('small', g).textContent = '제자리로';
+      g.classList.add('going-home');
+      g.style.transform = `translate(${d.home.x}px, ${d.home.y - h / 2 + 78}px) scale(.9)`;
+      setTimeout(() => { g.remove(); if (d.el) d.el.classList.remove('lifted'); }, 260);
+    } else {
+      d.ghost.remove();
+      if (d.el) d.el.classList.remove('lifted');
+    }
     const xz = $('#m-cancel');
     if (xz) xz.classList.remove('show', 'hot');
     suppressClick = true;
     setTimeout(() => { suppressClick = false; }, 400);
-    if (cancel || !d.target) return;
+    if (back) return;
     if (d.target.type === 'cancel') { if (d.onCancel) d.onCancel(); }
     else d.onDrop(d.target);
   }

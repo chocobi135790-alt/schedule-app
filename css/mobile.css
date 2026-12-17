@@ -326,3 +326,5 @@ body.m-dragging .m-toast { opacity: 0; pointer-events: none; }
 #m-cancel.hot .x { transform: scale(1.2); background: #e03131; color: #fff; }
 .m-ghost.cancel { border-left-color: #e03131; opacity: .75; }
 .m-ghost.cancel small { color: #e03131; }
+.m-ghost.going-home { transition: transform .25s ease, opacity .25s ease; opacity: .5; }
+.t-parsed { margin: -4px 0 4px; font-size: 12px; color: var(--accent); font-weight: 700; }
