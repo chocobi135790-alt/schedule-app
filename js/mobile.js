@@ -316,14 +316,38 @@
     if (gm) gm.onclick = () => { ui.tab = 'more'; localStorage.setItem(TAB_KEY, 'more'); render(); };
     for (const b of $$('.ws-day', main)) b.onclick = () => { setDate(b.dataset.date); render(); };
     for (const b of $$('[data-week]', main)) b.onclick = () => { setDate(shiftYmd(ds, +b.dataset.week)); render(); };
-    for (const b of $$('.d-ev, .ad-chip', main)) b.onclick = (e) => { e.stopPropagation(); const inst = evs.find((x) => x.id === b.dataset.id); if (inst) openEventSheet(inst); };
+    for (const b of $$('.d-ev, .ad-chip', main)) {
+      const inst = evs.find((x) => x.id === b.dataset.id);
+      b.onclick = (e) => { e.stopPropagation(); if (suppressClick) return; if (inst) openEventSheet(inst); };
+      // 꾹 눌러 끌면 다른 시간·날짜로 옮기기
+      if (inst) pressDrag(b, (e) => {
+        const r = b.getBoundingClientRect();
+        const timedEv = inst.start && !isMulti(inst);
+        return {
+          title: inst.title, color: inst.color, el: b,
+          dur: timedEv ? Math.max(toMin(inst.end || inst.start) - toMin(inst.start), SNAP) : 60,
+          grab: timedEv ? (e.clientY - r.top) / HOUR * 60 : 0,
+          onDrop: (t) => moveEventTo(inst, t),
+          cancelLabel: inst.repeat ? '놓으면 이 날만 삭제' : '놓으면 삭제',
+          onCancel: () => deleteEventQuick(inst),
+        };
+      });
+    }
     for (const row of $$('.d-task', main)) {
       $('.chk', row).onclick = () => { const t = findTask(state, row.dataset.id); if (t) toggleTask(t.id, !t.done); };
-      $('span', row).onclick = () => { const t = findTask(state, row.dataset.id); if (t) openTaskSheet(t); };
+      $('span', row).onclick = () => { if (suppressClick) return; const t = findTask(state, row.dataset.id); if (t) openTaskSheet(t); };
+      // 꾹 눌러 시간표에 놓으면 일정이 됨
+      pressDrag($('span', row), () => {
+        const t = findTask(state, row.dataset.id);
+        return t && !t.done ? {
+          title: t.title, color: '#2f9e44', dur: 60, grab: 0, el: row, onDrop: (tg) => taskToEvent(t, tg),
+          cancelLabel: '놓으면 할 일 삭제', onCancel: () => mutate(`할 일 "${t.title}" 삭제`, (s) => { s.tasks = s.tasks.filter((x) => x.id !== t.id); }),
+        } : null;
+      });
     }
     // 빈 시간 누르면 그 시간에 새 일정
     $('.d-cols', main).onclick = (e) => {
-      if (e.target.closest('.d-ev')) return;
+      if (e.target.closest('.d-ev') || suppressClick) return;
       const y = e.clientY - $('.d-cols', main).getBoundingClientRect().top;
       const s = clamp(Math.floor(y / HOUR * 2) * 30, 0, 23 * 60);
       openEventSheet({ date: ds, start: toHM(s), end: toHM(Math.min(s + 60, 23 * 60 + 59)) }, true);
@@ -694,10 +718,215 @@
     if (r.location) chips.push(`<span>@${esc(r.location)}</span>`);
     if (r.repeat) chips.push(`<span>↻ ${esc(K.repeatLabel(r.repeat, r.date || todayStr()))}</span>`);
     chips.push(`<b>${esc(r.title || v)}</b>`);
+    if (ui.tab !== 'tasks') chips.push('<div class="qp-drag"><span class="grip-dots" aria-hidden="true"></span>끌어서 원하는 시간·날짜에 놓기 <em>또는 추가</em></div>');
     box.innerHTML = chips.join('');
     box.hidden = false;
+    box.classList.toggle('draggable', ui.tab !== 'tasks');
   }
   quickIn.addEventListener('input', updateQuickPreview);
+
+  /* ───────── 끌어서 놓기 (입력 결과 · 일정 · 할 일) ───────── */
+  const SNAP = 15;
+  let drag = null;
+  let suppressClick = false;
+  // 끄는 동안에는 화면이 같이 스크롤되지 않게
+  document.addEventListener('touchmove', (e) => { if (drag) e.preventDefault(); }, { passive: false });
+
+  // el을 끌기 시작점으로: 마우스는 조금 움직이면, 손가락은 꾹 누르면(입력 결과는 바로) 시작
+  function pressDrag(el, getOpts, immediate = false) {
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button || drag) return;
+      const x0 = e.clientX, y0 = e.clientY;
+      const mouse = e.pointerType === 'mouse';
+      let last = e, timer = null, started = false;
+      const start = () => {
+        if (started || drag) return;
+        started = true;
+        const opts = getOpts(e);
+        cleanup();
+        if (opts) beginDrag(opts, last);
+      };
+      const onMove = (m) => {
+        last = m;
+        const far = Math.hypot(m.clientX - x0, m.clientY - y0) > 7;
+        if (!far) return;
+        if (mouse || immediate) start();
+        else cleanup(); // 꾹 누르기 전에 움직이면 그냥 스크롤
+      };
+      const cleanup = () => {
+        clearTimeout(timer);
+        document.removeEventListener('pointermove', onMove);
+        document.removeEventListener('pointerup', cleanup);
+        document.removeEventListener('pointercancel', cleanup);
+      };
+      document.addEventListener('pointermove', onMove);
+      document.addEventListener('pointerup', cleanup);
+      document.addEventListener('pointercancel', cleanup);
+      if (!mouse && !immediate) timer = setTimeout(start, 380);
+    });
+  }
+
+  function beginDrag(opts, e) {
+    drag = Object.assign({ x: e.clientX, y: e.clientY, target: null, grab: 0, dur: 60 }, opts);
+    const g = document.createElement('div');
+    g.className = 'm-ghost';
+    g.style.setProperty('--c', opts.color || COLORS[0]);
+    g.innerHTML = `<b>${esc(opts.title)}</b><small>원하는 시간에 놓으세요</small>`;
+    document.body.appendChild(g);
+    drag.ghost = g;
+    let x = $('#m-cancel');
+    if (!x) {
+      x = document.createElement('div');
+      x.id = 'm-cancel';
+      x.innerHTML = '<span class="x" aria-hidden="true">✕</span><small></small>';
+      document.body.appendChild(x);
+    }
+    $('small', x).textContent = opts.cancelLabel || '여기 놓으면 취소';
+    x.classList.remove('hot');
+    void x.offsetWidth; // 나타나는 움직임이 보이도록
+    x.classList.add('show');
+    if (opts.el) opts.el.classList.add('lifted');
+    document.body.classList.add('m-dragging');
+    try { if (navigator.vibrate) navigator.vibrate(12); } catch (err) { /* 진동 없음 */ }
+    moveDrag(e.clientX, e.clientY);
+    requestAnimationFrame(autoScroll);
+  }
+
+  function dropTargetAt(x, y) {
+    const xz = $('#m-cancel');
+    if (xz) {
+      const r = xz.getBoundingClientRect();
+      if (Math.hypot(x - (r.left + r.width / 2), y - (r.top + r.height / 2)) < 64) return { type: 'cancel' };
+    }
+    const el = document.elementFromPoint(x, y);
+    if (!el) return null;
+    const cols = el.closest('.d-cols');
+    if (cols) {
+      const r = cols.getBoundingClientRect();
+      const dur = Math.min(drag.dur, 24 * 60 - SNAP);
+      const min = clamp(Math.round(((y - r.top) / HOUR * 60 - drag.grab) / SNAP) * SNAP, 0, 24 * 60 - dur);
+      return { type: 'time', date: ui.date, min };
+    }
+    const day = el.closest('.ws-day, .mo-cell');
+    if (day) return { type: 'day', date: day.dataset.date, el: day };
+    return null;
+  }
+
+  function moveDrag(x, y) {
+    drag.x = x; drag.y = y;
+    drag.ghost.style.transform = `translate(${x}px, ${y}px)`;
+    const t = dropTargetAt(x, y);
+    drag.target = t;
+    for (const d of $$('.drop-on')) d.classList.remove('drop-on');
+    const xz = $('#m-cancel');
+    if (xz) xz.classList.toggle('hot', !!t && t.type === 'cancel');
+    drag.ghost.classList.toggle('cancel', !!t && t.type === 'cancel');
+    let ind = $('.d-drop');
+    if (t && t.type === 'time') {
+      const cols = $('.d-cols');
+      if (!ind) { ind = document.createElement('div'); ind.className = 'd-drop'; cols.appendChild(ind); }
+      const end = Math.min(t.min + drag.dur, 24 * 60 - 1);
+      ind.style.setProperty('--c', drag.color || COLORS[0]);
+      ind.style.top = `${t.min / 60 * HOUR}px`;
+      ind.style.height = `${Math.max((end - t.min) / 60 * HOUR, 24) - 2}px`;
+      ind.textContent = `${toHM(t.min)}–${toHM(end)}`;
+      $('small', drag.ghost).textContent = `${relKo(t.date) || shortDate(t.date)} ${toHM(t.min)}에 놓기`;
+    } else {
+      if (ind) ind.remove();
+      if (t && t.el) t.el.classList.add('drop-on');
+      $('small', drag.ghost).textContent = !t ? '시간표나 날짜 위에 놓으세요'
+        : t.type === 'cancel' ? (drag.cancelLabel || '놓으면 취소')
+        : `${shortDate(t.date)}로 옮기기`;
+    }
+  }
+
+  // 화면 위·아래 끝에 가까이 가면 저절로 스크롤
+  function autoScroll() {
+    if (!drag) return;
+    const r = main.getBoundingClientRect();
+    const edge = 64;
+    let dy = 0;
+    if (drag.y < r.top + edge) dy = -Math.ceil((r.top + edge - drag.y) / 5);
+    else if (drag.y > r.bottom - edge) dy = Math.ceil((drag.y - (r.bottom - edge)) / 5);
+    if (dy) { main.scrollTop += dy; moveDrag(drag.x, drag.y); }
+    requestAnimationFrame(autoScroll);
+  }
+
+  function endDrag(cancel) {
+    const d = drag;
+    drag = null;
+    if (!d) return;
+    d.ghost.remove();
+    const ind = $('.d-drop');
+    if (ind) ind.remove();
+    for (const x of $$('.drop-on')) x.classList.remove('drop-on');
+    if (d.el) d.el.classList.remove('lifted');
+    document.body.classList.remove('m-dragging');
+    const xz = $('#m-cancel');
+    if (xz) xz.classList.remove('show', 'hot');
+    suppressClick = true;
+    setTimeout(() => { suppressClick = false; }, 400);
+    if (cancel || !d.target) return;
+    if (d.target.type === 'cancel') { if (d.onCancel) d.onCancel(); }
+    else d.onDrop(d.target);
+  }
+  document.addEventListener('pointermove', (e) => { if (drag) moveDrag(e.clientX, e.clientY); });
+  document.addEventListener('pointerup', () => { if (drag) endDrag(false); });
+  document.addEventListener('pointercancel', () => { if (drag) endDrag(true); });
+
+  // 놓은 곳에 맞춰 바꾸기
+  function timesFor(t, dur, keepStart, keepEnd) {
+    if (t.type === 'time') return { start: toHM(t.min), end: toHM(Math.min(t.min + dur, 24 * 60 - 1)) };
+    return { start: keepStart || null, end: keepEnd || null };
+  }
+  function moveEventTo(inst, t) {
+    const timedEv = inst.start && !isMulti(inst);
+    const dur = timedEv ? Math.max(toMin(inst.end || inst.start) - toMin(inst.start), SNAP) : 60;
+    const changes = Object.assign({ date: t.date }, timesFor(t, dur, inst.start, inst.end));
+    if (t.type === 'time') changes.endDate = null;
+    else if (isMulti(inst)) changes.endDate = shiftYmd(inst.endDate, dayDiff(inst.date, t.date));
+    if (changes.date === inst.date && changes.start === inst.start && changes.end === inst.end && changes.endDate === undefined) return;
+    const label = `"${inst.title}" → ${relKo(t.date) || shortDate(t.date)}${changes.start ? ` ${changes.start}` : ''}`;
+    if (inst.repeat) changeOccurrence(inst, 'one', changes, `${label} (이 날만)`);
+    else mutate(label, (s) => { const x = findEvent(s, inst.id); if (x) Object.assign(x, changes); });
+  }
+  function deleteEventQuick(inst) {
+    if (inst.repeat) changeOccurrence(inst, 'one', null, `"${inst.title}" 이 날만 삭제했습니다`);
+    else mutate(`"${inst.title}" 삭제 (PC 화면 휴지통에서 복구 가능)`, (s) => { s.events = s.events.filter((x) => x.id !== inst.id); });
+  }
+  function taskToEvent(task, t) {
+    if (t.type === 'day') { mutate(`할 일을 ${shortDate(t.date)}로 옮겼습니다`, (s) => { const x = findTask(s, task.id); if (x) x.date = t.date; }); return; }
+    const { start, end } = timesFor(t, 60);
+    mutate(`"${task.title}"을(를) ${start} 일정으로`, (s) => {
+      s.events.push({ id: uid(), title: task.title, date: t.date, endDate: null, start, end, location: '', color: COLORS[1], memo: task.memo || '', props: task.props || {}, repeat: null, exdates: [] });
+      s.tasks = s.tasks.filter((x) => x.id !== task.id);
+    }, { noTrash: true });
+  }
+  // 입력칸 미리보기를 끌어서 놓기
+  pressDrag($('#m-quick-preview'), () => {
+    const raw = quickIn.value.trim();
+    if (!raw || ui.tab === 'tasks') return null;
+    const r = parseText(raw);
+    const dur = r.start && r.end ? (toMin(r.end) - toMin(r.start) > 0 ? toMin(r.end) - toMin(r.start) : 60) : 60;
+    quickIn.blur();
+    return {
+      title: r.title || raw, color: COLORS[0], dur, grab: 0,
+      cancelLabel: '놓으면 입력 취소',
+      onCancel: () => { quickIn.value = ''; updateQuickPreview(); toast('입력을 취소했습니다'); },
+      onDrop: (t) => {
+        const times = timesFor(t, dur, r.type === 'event' ? r.start : null, r.type === 'event' ? r.end : null);
+        const endDate = t.type === 'day' && r.endDate && r.date ? shiftYmd(r.endDate, dayDiff(r.date, t.date)) : null;
+        const title = r.title || raw;
+        quickIn.value = '';
+        updateQuickPreview();
+        mutate(`${relKo(t.date) || shortDate(t.date)}${times.start ? ` ${times.start}` : ''}에 "${title}" 추가`, (s) => s.events.push({
+          id: uid(), title, date: t.date, endDate, start: times.start, end: times.end, location: r.location || '', color: COLORS[0], memo: '',
+          props: {}, repeat: r.repeat || null, exdates: [],
+        }));
+        if (t.date !== ui.date) { setDate(t.date); render(); }
+      },
+    };
+  }, true);
   $('#m-quick').onsubmit = (e) => {
     e.preventDefault();
     const raw = quickIn.value.trim();
@@ -712,7 +941,7 @@
       mutate(`할 일 "${title}" 추가`, (s) => s.tasks.push({ id: uid(), title, done: false, date, memo: '', props: {}, repeat: r.repeat || null }));
     } else {
       const date = r.date || ui.date;
-      mutate(`${shortDate(date)}에 "${title}" 추가`, (s) => s.events.push({
+      mutate(`${shortDate(date)}에 "${title}" 추가${r.start ? "" : " · 꾹 눌러 시간표로 끌면 시간 지정"}`, (s) => s.events.push({
         id: uid(), title, date, endDate: r.endDate || null, start: r.start, end: r.end, location: r.location || '', color: COLORS[0], memo: '',
         props: {}, repeat: r.repeat || null, exdates: [],
       }));
