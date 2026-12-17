@@ -125,8 +125,9 @@ kbd {
   height: calc(100vh - var(--topbar));
   overflow: auto;
   display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-columns: repeat(48, minmax(0, 1fr));
   grid-auto-rows: minmax(460px, 1fr);
+  position: relative;
   gap: 16px;
   padding: 16px;
 }
@@ -798,3 +799,22 @@ body.drag-event .panel-tasks.over::after { background: color-mix(in srgb, color-
   .ag-task.done .ag-title { text-decoration: line-through; color: var(--faint); }
   .ag-empty { font-size: 13px; color: var(--muted); padding: 8px 2px; }
 }
+
+/* ───────── 겹침 방지 · 패널 너비 조절 ───────── */
+.cal-chip, .cal-spacer { flex: none; }
+.cal-spacer { height: 16px; }
+.cal-more { flex: none; line-height: 16px; text-align: left; white-space: nowrap; border: 0; background: transparent; }
+.cal-more[hidden] { display: none; }
+.cal-more:hover { color: var(--accent); }
+.tl-ev.stack { box-shadow: 0 0 0 1.5px var(--panel); }
+.tl-ev.stack:hover { z-index: 30 !important; }
+.col-resizer {
+  position: absolute; z-index: 6; width: 14px; cursor: col-resize; touch-action: none;
+  display: grid; place-items: center;
+}
+.col-resizer::after {
+  content: ''; width: 4px; height: 36px; border-radius: 4px; background: var(--line);
+  transition: background .12s, height .12s;
+}
+.col-resizer:hover::after, .col-resizer.active::after { background: var(--accent); height: 64px; }
+body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none; }

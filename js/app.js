@@ -628,9 +628,73 @@
     for (const p of visible) {
       const sec = document.createElement('section');
       sec.className = `panel panel-${p.id}`;
-      sec.style.gridColumn = `span ${p.width}`;
+      sec.style.gridColumn = `span ${Math.max(1, Math.round(p.width * 4))}`; // 48칸 격자 (너비 1 = 4칸)
       board.appendChild(sec);
       RENDERERS[p.id](sec);
+    }
+    placeResizers();
+  }
+
+  // 같은 줄에 나란히 있는 패널 사이에 너비 조절 손잡이
+  function placeResizers() {
+    const board = $('#board');
+    for (const x of $$('.col-resizer', board)) x.remove();
+    if (window.matchMedia('(max-width: 900px)').matches) return;
+    const secs = $$(':scope > .panel:not(.welcome)', board);
+    const br = board.getBoundingClientRect();
+    for (let i = 0; i < secs.length - 1; i++) {
+      const A = secs[i], B = secs[i + 1];
+      const a = A.getBoundingClientRect(), b = B.getBoundingClientRect();
+      if (Math.abs(a.top - b.top) > 2) continue; // 다른 줄
+      const idA = A.className.match(/panel-(\w+)/)[1], idB = B.className.match(/panel-(\w+)/)[1];
+      const h = document.createElement('div');
+      h.className = 'col-resizer';
+      h.title = '끌어서 너비 조절 · 두 번 누르면 같은 너비로';
+      h.style.left = `${(a.right + b.left) / 2 - br.left + board.scrollLeft - 7}px`;
+      h.style.top = `${a.top - br.top + board.scrollTop}px`;
+      h.style.height = `${a.height}px`;
+      board.appendChild(h);
+
+      h.onpointerdown = (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        if (h.setPointerCapture) h.setPointerCapture(e.pointerId);
+        const pa = state.layout.panels.find((p) => p.id === idA), pb = state.layout.panels.find((p) => p.id === idB);
+        const qa0 = Math.round(pa.width * 4), qb0 = Math.round(pb.width * 4);
+        const cs = getComputedStyle(board);
+        const gap = parseFloat(cs.columnGap) || 16;
+        const inner = board.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+        const step = (inner - 47 * gap) / 48 + gap; // 한 칸 움직일 때 경계가 움직이는 거리
+        const x0 = e.clientX, left0 = parseFloat(h.style.left);
+        const MINQ = 8; // 최소 너비 2 (전체의 1/6)
+        let dq = 0;
+        document.body.classList.add('col-resizing');
+        h.classList.add('active');
+        h.onpointermove = (m) => {
+          dq = clamp(Math.round((m.clientX - x0) / step), MINQ - qa0, qb0 - MINQ);
+          A.style.gridColumn = `span ${qa0 + dq}`;
+          B.style.gridColumn = `span ${qb0 + dq * -1}`;
+          h.style.left = `${left0 + dq * step}px`;
+        };
+        const end = () => {
+          h.onpointermove = null; h.onpointerup = null; h.onpointercancel = null;
+          document.body.classList.remove('col-resizing');
+          h.classList.remove('active');
+          if (!dq) return;
+          mutate('패널 너비를 바꿨습니다', (s) => {
+            s.layout.panels.find((p) => p.id === idA).width = (qa0 + dq) / 4;
+            s.layout.panels.find((p) => p.id === idB).width = (qb0 - dq) / 4;
+          });
+        };
+        h.onpointerup = end;
+        h.onpointercancel = end;
+      };
+      h.ondblclick = () => mutate('두 패널을 같은 너비로 맞췄습니다', (s) => {
+        const pa = s.layout.panels.find((p) => p.id === idA), pb = s.layout.panels.find((p) => p.id === idB);
+        const q = Math.round(pa.width * 4) + Math.round(pb.width * 4);
+        pa.width = Math.floor(q / 2) / 4;
+        pb.width = (q - Math.floor(q / 2)) / 4;
+      });
     }
   }
 
@@ -649,6 +713,28 @@
   }
 
   /* 달력 */
+  // 달력 칸 높이에 들어가는 만큼만 일정을 보이고 나머지는 "+N개 더"로 (글자 겹침 방지)
+  let calRO = null;
+  function fitCalendar(el) {
+    if (window.matchMedia('(max-width: 700px)').matches) return; // 휴대폰은 색 점
+    for (const cell of $$('.cal-cell', el)) {
+      const items = $$('.cal-chip, .cal-spacer', cell);
+      const more = $('.cal-more', cell);
+      if (!more) continue;
+      for (const x of items) x.style.display = '';
+      more.hidden = true;
+      const cs = getComputedStyle(cell);
+      const avail = cell.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - $('.cal-num', cell).offsetHeight;
+      const ROW = 18; // 막대 16px + 간격 2px
+      let fit = Math.floor(avail / ROW);
+      if (items.length <= fit) continue;
+      fit = Math.max(0, fit - 1); // 한 줄은 "+N개 더" 자리
+      let hidden = 0;
+      items.forEach((x, k) => { if (k >= fit) { x.style.display = 'none'; if (x.classList.contains('cal-chip')) hidden++; } });
+      if (hidden) { more.hidden = false; more.textContent = `+${hidden}개 더`; }
+    }
+  }
+
   // 휴대폰 달력 아래에 펼쳐지는 선택한 날 목록 (넓은 화면에서는 CSS로 숨김)
   function dayAgenda(ds) {
     const { hol } = dayInfo(ds);
@@ -677,11 +763,31 @@
     const today = todayStr();
     const range = new Set(timelineDates());
 
+    // 42칸 일정 미리 계산 + 주마다 여러 날 일정의 줄(lane)을 정해 막대가 같은 높이로 이어지게
+    const days = Array.from({ length: 42 }, (_, i) => { const d = addDays(start, i); const ds = ymd(d); return { d, ds, evs: eventsOn(ds) }; });
+    const laneOf = new Map();
+    for (let w = 0; w < 6; w++) {
+      const segs = new Map();
+      for (let k = 0; k < 7; k++) {
+        for (const e of days[w * 7 + k].evs) {
+          if (!isMulti(e)) continue;
+          const key = `${e.id}|${e.date}`;
+          const sg = segs.get(key);
+          if (sg) sg.end = k; else segs.set(key, { key, start: k, end: k });
+        }
+      }
+      const laneEnd = [];
+      for (const sg of [...segs.values()].sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start))) {
+        let l = laneEnd.findIndex((x) => x < sg.start);
+        if (l === -1) { l = laneEnd.length; laneEnd.push(-1); }
+        laneEnd[l] = sg.end;
+        laneOf.set(`${w}|${sg.key}`, l);
+      }
+    }
+
     let cells = '';
     for (let i = 0; i < 42; i++) {
-      const d = addDays(start, i);
-      const ds = ymd(d);
-      const evs = eventsOn(ds);
+      const { d, ds, evs } = days[i];
       const { hol, lunar } = dayInfo(ds);
       const taskCount = state.tasks.filter((t) => t.date === ds && !t.done).length;
       const cls = [
@@ -691,14 +797,20 @@
         ds === today ? 'today' : '',
         ds === ui.selectedDate ? 'selected' : range.has(ds) && range.size > 1 ? 'inrange' : '',
       ].join(' ');
-      const chips = evs.slice(0, 3).map((e) => {
+      const chip = (e) => {
         const multi = isMulti(e);
         const cont = multi && ds !== e.date; // 전날부터 이어지는 칸
         const tip = `${e.title}${multi ? ` (${spanLabel(e)})` : ''}${e.repeat ? ` (${K.repeatLabel(e.repeat, e.seriesDate || e.date)})` : ''}`;
         const showTime = e.start && !multi;
         return `<div class="cal-chip ${e.start && !multi ? '' : 'fill'} ${multi ? 'multi' : ''} ${cont ? 'cont' : ''} ${multi && ds !== e.endDate ? 'goes' : ''}" data-id="${e.id}" data-occ="${e.date}" draggable="true" style="--c:${e.color}" title="${esc(tip)}">${showTime ? `<span class="chip-time">${esc(e.start)} </span>` : ''}${cont && d.getDay() !== state.settings.weekStart ? '&nbsp;' : esc(e.title)}</div>`;
-      }).join('');
-      const more = evs.length > 3 ? `<button class="cal-more" data-more="${ds}">+${evs.length - 3}개 더</button>` : '';
+      };
+      // 여러 날 일정은 정해진 줄에, 빈 줄은 빈칸으로 채움. 그다음 하루 일정
+      const slots = [];
+      for (const e of evs.filter(isMulti)) slots[laneOf.get(`${Math.floor(i / 7)}|${e.id}|${e.date}`) || 0] = e;
+      const chips = Array.from(slots, (e) => (e ? chip(e) : '<div class="cal-spacer"></div>')).join('')
+        + evs.filter((e) => !isMulti(e)).map(chip).join('');
+      // 몇 개가 보일지는 칸 높이를 재서 정함 (fitCalendar)
+      const more = evs.length ? `<button class="cal-more" data-more="${ds}" hidden></button>` : '';
       // 휴대폰에서는 제목 대신 색 점 (CSS로 전환)
       const dots = evs.length ? `<div class="cal-dots">${evs.slice(0, 4).map((e) => `<i style="--c:${e.color}"></i>`).join('')}${evs.length > 4 ? '<b>+</b>' : ''}</div>` : '';
       cells += `<div class="${cls}" data-date="${ds}">
@@ -739,6 +851,13 @@
       else if (row.dataset.ag === 'ev') { const inst = eventsOn(sel).find((x) => x.id === row.dataset.id); if (inst) openEventModal(inst); }
       else if (row.dataset.ag === 'task') { const t = findTask(state, row.dataset.id); if (t) openTaskModal(t); }
     };
+
+    fitCalendar(el);
+    if (calRO) calRO.disconnect();
+    if (window.ResizeObserver) {
+      calRO = new ResizeObserver(() => requestAnimationFrame(() => fitCalendar(el)));
+      calRO.observe($('.cal-grid', el));
+    }
 
     for (const cell of $$('.cal-cell', el)) {
       const ds = cell.dataset.date;
@@ -923,13 +1042,21 @@
 
     const now = new Date();
     const nowTop = (now.getHours() * 60 + now.getMinutes()) / 60 * HOUR_PX;
+    // 날짜 한 칸의 대략적인 너비 (시간 표시 칸 제외). 겹친 일정이 너무 좁아지면 겹쳐 쌓음
+    const colPx = Math.max(60, (el.clientWidth - 60) / n);
+    const MIN_EV = 76;
     const cols = dates.map((ds) => {
       const blocks = layoutColumns(instances[ds].filter((e) => e.start && !isMulti(e))).map(({ e, s, en, col, cols: nc }) => {
         const top = s / 60 * HOUR_PX;
         const h = Math.max((en - s) / 60 * HOUR_PX, 20);
-        const w = 100 / nc;
+        let w = 100 / nc, left = col * w, stack = false;
+        if (nc > 1 && colPx / nc < MIN_EV) {
+          stack = true;
+          w = Math.min(100, Math.max(MIN_EV, colPx * 0.6) / colPx * 100);
+          left = nc > 1 ? col * (100 - w) / (nc - 1) : 0;
+        }
         const tip = `${e.title}\n${e.start}–${e.end}${e.location ? ` · ${e.location}` : ''}${e.repeat ? `\n↻ ${K.repeatLabel(e.repeat, e.seriesDate || e.date)}` : ''}`;
-        return `<div class="tl-ev ${n > 3 ? 'compact' : ''}" title="${esc(tip)}" data-id="${e.id}" data-date="${ds}" style="--c:${e.color};top:${top}px;height:${h - 2}px;left:calc(${col * w}% + 2px);width:calc(${w}% - 4px)">
+        return `<div class="tl-ev ${n > 3 ? 'compact' : ''} ${stack ? 'stack' : ''}" title="${esc(tip)}" data-id="${e.id}" data-date="${ds}" style="--c:${e.color};top:${top}px;height:${h - 2}px;left:calc(${left}% + 2px);width:calc(${w}% - 4px)${stack ? `;z-index:${2 + col}` : ''}">
           <div class="t">${e.repeat ? '<span class="rp" title="반복">↻</span>' : ''}${esc(e.title)}</div>
           <div class="m"><span class="ev-time">${esc(e.start)}–${esc(e.end)}</span>${e.location ? ` · ${esc(e.location)}` : ''}</div>
           ${h >= 62 ? `<div class="pc">${propChips(e)}</div>` : ''}
@@ -1779,7 +1906,7 @@
           <div class="layout-row ${p.visible ? '' : 'off'}" data-i="${i}">
             <input type="checkbox" ${p.visible ? 'checked' : ''} title="보이기" aria-label="${PANEL_META[p.id].name} 보이기">
             <span class="name">${PANEL_META[p.id].name}</span>
-            <select aria-label="너비">${WIDTHS.map((w) => `<option value="${w.v}" ${w.v === p.width ? 'selected' : ''}>너비 ${w.label}</option>`).join('')}</select>
+            <select aria-label="너비">${WIDTHS.some((w) => w.v === p.width) ? '' : `<option value="${p.width}" selected>너비 직접 조절 (${Math.round(p.width / 12 * 100)}%)</option>`}${WIDTHS.map((w) => `<option value="${w.v}" ${w.v === p.width ? 'selected' : ''}>너비 ${w.label}</option>`).join('')}</select>
             <button class="nav-btn" data-mv="-1" ${i === 0 ? 'disabled' : ''} title="위로">↑</button>
             <button class="nav-btn" data-mv="1" ${i === panels.length - 1 ? 'disabled' : ''} title="아래로">↓</button>
           </div>`).join('')}
@@ -1831,6 +1958,7 @@
         <b>마우스</b><br>
         타임라인 일정 끌기 → 시간 이동 · 아래 가장자리 끌기 → 길이 조절<br>
         타임라인 빈 곳 더블클릭 → 새 일정 · 달력 날짜 더블클릭 → 새 일정<br>
+        패널 사이 경계를 옆으로 끌기 → 패널 너비 조절 (두 번 누르면 같은 너비)<br>
         타임라인 빈 곳을 위아래로 끌기 → 그 시간 범위로 새 일정<br>
         할 일을 타임라인/달력으로 끌기 → 일정으로 만들기 / 날짜 정하기<br>
         달력의 일정 끌기 → 다른 날로 옮기기<br>
@@ -2379,7 +2507,7 @@
     if (state.events.length || state.tasks.length || localStorage.getItem(WELCOME_KEY)) return null;
     const sec = document.createElement('section');
     sec.className = 'panel welcome';
-    sec.style.gridColumn = 'span 12';
+    sec.style.gridColumn = '1 / -1';
     sec.innerHTML = `
       <div>
         <h2>반갑습니다! 일정을 문장으로 적어 보세요</h2>
@@ -2468,6 +2596,9 @@
   }
   // 아침 브리핑 (AI 연결 + 켜 둔 경우, 하루 한 번)
   setTimeout(() => { if (window.ScheduleAI && window.ScheduleAI.maybeBrief) window.ScheduleAI.maybeBrief(); }, 1200);
+  // 창 크기·AI 창 열림 등으로 보드 크기가 바뀌면 너비 조절 손잡이 위치 다시 잡기
+  if (window.ResizeObserver) new ResizeObserver(() => requestAnimationFrame(placeResizers)).observe($('#board'));
+  else window.addEventListener('resize', placeResizers);
   // 현재 시각 선만 1분마다 옮김 (입력 중인 내용이 지워지지 않도록 전체를 다시 그리지 않음)
   setInterval(() => {
     const line = $('.tl-now');
