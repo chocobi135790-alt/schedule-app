@@ -16,9 +16,9 @@
   // 공식 SDK를 버전 고정으로 불러옴 (테스트할 때만 window.__AI_SDK_URL로 바꿈)
   const SDK_URL = window.__AI_SDK_URL || 'https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.22.0/+esm';
   const MODELS = [
-    ['claude-opus-5-5', 'Claude Opus 5.5 (기본, 가장 똑똑함)'],
-    ['claude-sonnet-5-5', 'Claude Sonnet 5.5 (빠르고 저렴)'],
-    ['claude-haiku-5-5', 'Claude Haiku 5.5 (가장 빠르고 저렴)'],
+    ['claude-opus-5-5', 'Opus 5.5 · 가장 똑똑함 (기본)'],
+    ['claude-sonnet-5-5', 'Sonnet 5.5 · 빠르고 저렴'],
+    ['claude-haiku-5-5', 'Haiku 5.5 · 가장 빠름'],
   ];
 
   // [키, 이름, 색, 여는 주소, 주소에 질문을 담을 수 있는지]
@@ -74,7 +74,7 @@
 
   /* ───────── 설정 ───────── */
   function loadCfg() {
-    const base = { key: '', model: MODELS[0][0], brief: true };
+    const base = { key: '', model: MODELS[0][0], brief: false }; // 아침 브리핑은 요금이 들어 처음엔 끔
     try { return Object.assign(base, JSON.parse(localStorage.getItem(AI_KEY) || '{}')); }
     catch (e) { return base; }
   }
@@ -540,18 +540,19 @@
   function settingsUI(box) {
     const row = (key, label, desc, ctl) => `<div class="s-row" data-row="${key}"><div class="s-txt"><b>${label}</b>${desc ? `<small>${desc}</small>` : ''}</div><div class="s-ctl">${ctl}</div></div>`;
     const draw = () => {
-      const mode = getMode();
+      const mode = cfg.mode === 'key' ? 'key' : getMode(); // 고른 방식대로 칸을 보임 (키가 아직 없어도 키 칸)
       box.innerHTML = `<div class="s-list">
         ${row('aiMode', 'AI 쓰는 방법', '무료: ChatGPT 같은 AI 사이트를 열어 물어봐요 · 앱 안에서: Claude 키가 있으면 여기서 바로 답하고 일정도 넣어 줘요',
           `<span class="s-select"><select name="mode"><option value="free" ${mode === 'free' ? 'selected' : ''}>무료로 (AI 사이트 열기)</option><option value="key" ${mode === 'key' ? 'selected' : ''}>앱 안에서 바로 (키 필요)</option></select></span>`)}
-        ${row('aiApp', '무료로 물어볼 AI', '가입·키 없이 쓸 수 있어요', `<span class="s-select"><select name="app">${AI_APPS.map(([k, n]) => `<option value="${k}" ${appOf(cfg.app)[0] === k ? 'selected' : ''}>${n}</option>`).join('')}</select></span>`)}
+        ${mode === 'free' ? row('aiApp', '무료로 물어볼 AI', '가입·키 없이 쓸 수 있어요', `<span class="s-select"><select name="app">${AI_APPS.map(([k, n]) => `<option value="${k}" ${appOf(cfg.app)[0] === k ? 'selected' : ''}>${n}</option>`).join('')}</select></span>`) : ''}
       </div>
+      ${mode === 'free' ? '<p class="muted-s ai-keyhint">앱 안에서 바로 답을 받으려면 위에서 "앱 안에서 바로 (키 필요)"를 고르세요. 키를 넣는 칸이 나와요.</p>' : `
       <div class="section-label">앱 안에서 바로 (Claude)</div>
       <div class="s-list">
         ${row('aiKey', 'Claude API 키', `이 브라우저에만 저장돼요. 질문할 때 일정 정보(지난 3일~앞으로 4주)가 Anthropic으로 가고, 쓴 만큼 요금이 나와요. <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">키 만들기 ↗</a>`,
           `<input type="password" name="key" value="${esc(cfg.key)}" placeholder="sk-ant-..." autocomplete="off" spellcheck="false">`)}
         ${row('aiModel', '모델', '', `<span class="s-select"><select name="model">${MODELS.map(([id, l]) => `<option value="${id}" ${id === cfg.model ? 'selected' : ''}>${l}</option>`).join('')}</select></span>`)}
-        ${row('aiBrief', '아침 브리핑', '그날 처음 열 때 오늘 일정을 정리해 줘요 (하루 한 번, 요청 1회 요금)', `<label class="s-toggle"><input type="checkbox" name="brief" ${cfg.brief !== false ? 'checked' : ''}><span></span></label>`)}
+        ${row('aiBrief', '아침 브리핑', '그날 처음 열 때 오늘 일정을 정리해 줘요 (하루 한 번, 요청 1회 요금)', `<label class="s-toggle"><input type="checkbox" name="brief" ${cfg.brief === true ? 'checked' : ''}><span></span></label>`)}
       </div>
       <div class="modal-actions" style="margin-top:8px">
         <button class="btn" data-act="test">연결 확인</button>
@@ -559,11 +560,15 @@
         <span class="ai-test muted-s"></span>
         <span class="spacer"></span>
         <button class="btn primary" data-act="save">키 저장</button>
-      </div>`;
+      </div>`}`;
       const f = (n) => $(`[name="${n}"]`, box);
       const status = $('.ai-test', box);
-      f('mode').onchange = (e) => { setMode(e.target.value); if (e.target.value === 'key' && !cfg.key) { status.textContent = '키를 넣고 "키 저장"을 눌러 주세요'; f('key').focus(); } };
-      f('app').onchange = (e) => { cfg = Object.assign({}, cfg, { app: e.target.value }); saveCfg(cfg); const d = $('#ai-drawer'); if (d && !$('.ai-msg', d)) renderEmpty(); };
+      f('mode').onchange = (e) => { setMode(e.target.value); draw(); if (e.target.value === 'key' && !cfg.key) { $('.ai-test', box).textContent = '키를 넣고 "키 저장"을 눌러 주세요'; f('key').focus(); } };
+      if (mode === 'free') {
+        f('app').onchange = (e) => { cfg = Object.assign({}, cfg, { app: e.target.value }); saveCfg(cfg); const d = $('#ai-drawer'); if (d && !$('.ai-msg', d)) renderEmpty(); };
+        return;
+      }
+      if (f('app')) f('app').onchange = (e) => { cfg = Object.assign({}, cfg, { app: e.target.value }); saveCfg(cfg); const d = $('#ai-drawer'); if (d && !$('.ai-msg', d)) renderEmpty(); };
       f('brief').onchange = (e) => { cfg = Object.assign({}, cfg, { brief: e.target.checked }); saveCfg(cfg); };
       f('model').onchange = (e) => { cfg = Object.assign({}, cfg, { model: e.target.value }); saveCfg(cfg); };
       $('[data-act="save"]', box).onclick = () => {
@@ -608,7 +613,7 @@
   const BRIEF_KEY = 'schedule.aiBrief';
   const BRIEF_PROMPT = '오늘의 아침 브리핑을 해줘. 오늘 일정과 할 일을 시간순으로 짧게 정리하고, 겹치거나 빠듯한 곳, 이동이 필요한 곳, 미리 챙길 것을 알려줘. 일정 변경 제안은 꼭 필요할 때만 해줘.';
   function maybeBrief() {
-    if (getMode() !== 'key' || cfg.brief === false) return;
+    if (getMode() !== 'key' || cfg.brief !== true) return;
     const n = new Date();
     const today = `${n.getFullYear()}-${n.getMonth() + 1}-${n.getDate()}`;
     if (localStorage.getItem(BRIEF_KEY) === today) return;
