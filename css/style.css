@@ -1295,3 +1295,11 @@ body.drag-event:not(.tl-moving) .allday-wrap.empty { display: block; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+/* 0.35v: 알림 시간 추가하기 · 전체 설정 초기화 (기능용 기본 모양 — 다듬기는 재미나이) */
+.s-ctl input[type=number] { height: 36px; width: 72px; border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; background: var(--panel); color: var(--text); font: inherit; }
+.s-chip { display: inline-flex; align-items: center; gap: 2px; margin: 2px 2px 0 0; padding: 1px 4px 1px 8px; border-radius: 999px; background: var(--line-soft); color: var(--text); font-size: 12px; }
+.s-chip button { border: 0; background: none; color: var(--muted); cursor: pointer; width: 20px; height: 20px; border-radius: 50%; font-size: 14px; line-height: 1; }
+.s-chip button:hover { background: var(--line); color: var(--text); }
+.s-warn { color: #e03131; font-size: 13px; font-weight: 600; }
+[data-theme="dark"] .s-warn { color: #ff8787; }

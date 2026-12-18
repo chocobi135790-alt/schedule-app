@@ -79,7 +79,7 @@
 
   function defaultSettings() {
     // smallHour: 숫자만 쓴 1~6시를 오전('am')/오후('pm')로, notify: 시작 몇 분 전 알림 (0=끔)
-    return { showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, theme: 'system', smallHour: 'am', notify: 10, nowLine: false, ranges: [], rangeButtons: null, startRange: null, myLayouts: [] };
+    return { showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false, ranges: [], rangeButtons: null, startRange: null, myLayouts: [] };
   }
 
   // 처음 여는 사람은 빈 상태로 시작 (예시는 Ctrl+K → "예시 데이터 넣기")
@@ -357,7 +357,7 @@
           return `<div class="rt-card" data-id="${t.id}">
             <div class="rt-head"><b>${esc(t.name)}</b><span class="muted-s">일정 ${t.items.length}개</span><span class="spacer"></span>
               <button class="btn sm primary" data-act="apply">${shortD(date)}에 넣기…</button>
-              <button class="btn sm" data-act="edit">고치기</button>
+              <button class="btn sm" data-act="edit">수정</button>
               <button class="btn sm ghost danger" data-act="del">삭제</button></div>
             ${routineBar(t.items)}
             ${extra}
@@ -455,7 +455,7 @@
               <div class="opt-edit">
                 ${p.options.map((o, j) => `
                   <span class="opt-pill" data-j="${j}">
-                    <button class="odot" style="--c:${o.color}" title="색 바꾸기" aria-label="색 바꾸기"></button>
+                    <button class="odot" style="--c:${o.color}" title="색 변경" aria-label="색 변경"></button>
                     <input class="olabel" type="text" value="${esc(o.label)}" aria-label="선택지 이름">
                     <button class="ox" title="선택지 삭제" aria-label="선택지 삭제">×</button>
                   </span>`).join('')}
@@ -511,7 +511,7 @@
   ];
   const SETTINGS_ALIAS = { display: 'date', templates: 'routines' };
   const PAGE_ROWS = {
-    fav: ['theme', 'smallHour', 'notify', 'startRange', 'aiMode'],
+    fav: ['theme', 'smallHour', 'notify', 'startRange', 'aiMode', 'resetAll'],
     screen: ['theme', 'rangeBtns', 'startRange', 'layout', 'dayStartHour', 'nowLine'],
     date: ['showHolidays', 'lunar', 'weekStart', 'smallHour'],
     notify: ['notify', 'notifyPerm'],
@@ -519,8 +519,9 @@
   // 찾기용: 줄 이름과 비슷한 말
   const ROW_META = {
     theme: ['화면 밝기', '어둡게 다크 모드 테마 밝게 색 색깔 바탕'],
-    smallHour: ['"3시"라고만 쓰면', '오전 오후 1~6시 빠른 입력'],
-    notify: ['일정 시작 전 알림', '알림 미리'],
+    smallHour: ['오전·오후 없이 쓴 1~6시', '3시 오전 오후 새벽 1~6시 빠른 입력'],
+    resetAll: ['전체 설정 초기화', '초기화 처음 기본값 되돌리기 리셋 설정 지우기'],
+    notify: ['일정 시작 전 알림', '알림 미리 시간 추가 하루 전 2시간 전'],
     startRange: ['처음 켤 때 시간표 기간', '시작 하루 주 기간'],
     aiMode: ['AI 쓰는 방법', '무료 ChatGPT 키 Claude'],
     rangeBtns: ['기간 버튼 고르기·만들기', '하루 3일 주 평일 주말 주말빼기 2주 보기 기간'],
@@ -551,6 +552,26 @@
     return hit ? hit[1] : '';
   }
 
+  // 알림 시간: 기본 + 내가 추가한 것
+  const BASE_LEADS = [5, 10, 15, 30, 60];
+  const leadList = () => [...new Set([...BASE_LEADS, ...(state.settings.notifyExtra || [])])].sort((a, b) => a - b);
+  function leadText(m) {
+    if (m % 1440 === 0) return m === 1440 ? '하루 전' : `${m / 1440}일 전`;
+    if (m % 60 === 0) return `${m / 60}시간 전`;
+    if (m > 60) return `${Math.floor(m / 60)}시간 ${m % 60}분 전`;
+    return `${m}분 전`;
+  }
+  // 설정만 처음으로 (만든 기간·배치·추가한 알림 시간, 일정·할 일·분류·루틴은 남김)
+  function resetAllSettings() {
+    mutate('설정을 처음 상태로 되돌렸습니다', (s) => {
+      const keep = { ranges: s.settings.ranges, myLayouts: s.settings.myLayouts, notifyExtra: s.settings.notifyExtra };
+      s.settings = Object.assign(defaultSettings(), keep);
+      s.layout = presetLayout('기본');
+    });
+    ui.tlScroll = null;
+    applyTheme();
+  }
+
   const sRow = (key, label, desc, control) => `<div class="s-row" data-row="${key}"><div class="s-txt"><b>${label}</b>${desc ? `<small>${desc}</small>` : ''}</div><div class="s-ctl">${control}</div></div>`;
   const sSel = (name, opts, val) => `<span class="s-select"><select name="${name}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(val) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></span>`;
   const sTog = (name, on) => `<label class="s-toggle"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}><span></span></label>`;
@@ -560,8 +581,19 @@
     const ai = window.ScheduleAI && window.ScheduleAI.getMode ? window.ScheduleAI.getMode() : 'free';
     switch (key) {
       case 'theme': return sRow(key, '화면 밝기', '어두운 화면은 밤에 눈이 편해요', sSel('theme', [['system', '컴퓨터 따라'], ['light', '밝게'], ['dark', '어둡게']], st.theme));
-      case 'smallHour': return sRow(key, '"3시"라고만 쓰면', '빠른 입력에서 오전·오후 없이 1~6시를 쓸 때예요. 예: "3시 회의"', sSel('smallHour', [['pm', '오후 3시 (15:00)'], ['am', '새벽 3시 (03:00)']], st.smallHour));
-      case 'notify': return sRow(key, '일정 시작 전 알림', '이 앱이 열려 있을 때 알려 줘요', sSel('notify', [[0, '알리지 않음'], [5, '5분 전'], [10, '10분 전'], [15, '15분 전'], [30, '30분 전'], [60, '1시간 전']], st.notify));
+      case 'smallHour': return sRow(key, '오전·오후 없이 쓴 1~6시', `예: "3시 회의" → ${st.smallHour === 'am' ? '오전 3:00' : '오후 3:00 (15:00)'}`, sSel('smallHour', [['am', '오전'], ['pm', '오후']], st.smallHour));
+      case 'notify': {
+        const desc = '이 앱이 열려 있을 때 알려 줘요';
+        if (ui.notifyAdding) {
+          const extra = st.notifyExtra || [];
+          return sRow(key, '일정 시작 전 알림', `${desc}${extra.length ? ` · 내가 추가한 시간: ${extra.map((m) => `<span class="s-chip">${esc(leadText(m))}<button type="button" data-del-lead="${m}" aria-label="${esc(leadText(m))} 빼기">×</button></span>`).join(' ')}` : ''}`,
+            `<input type="number" name="leadNum" min="1" max="999" value="2" aria-label="얼마나 전"><span class="s-select"><select name="leadUnit" aria-label="단위"><option value="1">분 전</option><option value="60" selected>시간 전</option><option value="1440">일 전</option></select></span><button class="btn sm primary" data-go="lead-add">추가</button><button class="btn sm" data-go="lead-cancel">취소</button>`);
+        }
+        return sRow(key, '일정 시작 전 알림', desc, sSel('notify', [[0, '알리지 않음'], ...leadList().map((m) => [m, leadText(m)]), ['add', '＋ 시간 추가하기']], st.notify));
+      }
+      case 'resetAll': return sRow(key, '전체 설정 초기화', '설정만 처음 상태로 돌려요. 일정·할 일·내 분류·루틴은 그대로예요', ui.resetAsk
+        ? '<span class="s-warn">정말 초기화할까요?</span><button class="btn sm danger" data-go="reset-yes">초기화</button><button class="btn sm" data-go="reset-no">취소</button>'
+        : '<button class="btn sm" data-go="reset">초기화</button>');
       case 'startRange': return sRow(key, '처음 켤 때 시간표 기간', '"나의 일정"을 눌러 처음 화면으로 갈 때도 이 기간으로 열려요', sSel('startRange', [['', '마지막에 보던 그대로'], ...allRanges().map((r) => [r.id, r.name])], st.startRange || ''));
       case 'aiMode': return sRow(key, 'AI 쓰는 방법', '무료: ChatGPT 같은 AI 사이트를 열어 물어봐요 · 앱 안에서: Claude 키가 있으면 여기서 바로 답하고 일정도 넣어 줘요', sSel('aiMode', [['free', '무료로 (AI 사이트 열기)'], ['key', '앱 안에서 바로 (키 필요)']], ai));
       case 'rangeBtns': return sRow(key, '기간 버튼 고르기·만들기', `지금 버튼: ${rangeButtons().map((r) => esc(r.name)).join(' · ')}`, '<button class="btn sm" data-go="ranges">열기</button>');
@@ -587,8 +619,18 @@
     const set = (fn) => mutate(null, fn);
     const on = (name, fn) => { const el = $(`[name="${name}"]`, box); if (el) el.onchange = (e) => fn(e.target); };
     on('theme', (t) => { set((s) => { s.settings.theme = t.value; }); applyTheme(); syncSame(box, 'theme', t.value); });
-    on('smallHour', (t) => { set((s) => { s.settings.smallHour = t.value; }); syncSame(box, 'smallHour', t.value); });
-    on('notify', (t) => set((s) => { s.settings.notify = +t.value; }));
+    on('smallHour', (t) => { set((s) => { s.settings.smallHour = t.value; }); redraw(); });
+    on('notify', (t) => {
+      if (t.value === 'add') { ui.notifyAdding = true; redraw(); const n = $('[name="leadNum"]', box); if (n) { n.focus(); n.select(); } return; }
+      set((s) => { s.settings.notify = +t.value; }); syncSame(box, 'notify', t.value);
+    });
+    const leadNum = $('[name="leadNum"]', box);
+    if (leadNum) leadNum.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('[data-go="lead-add"]', box).click(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); ui.notifyAdding = false; redraw(); } };
+    for (const b of $$('[data-del-lead]', box)) b.onclick = () => {
+      const m = +b.dataset.delLead;
+      set((s) => { s.settings.notifyExtra = (s.settings.notifyExtra || []).filter((x) => x !== m); if (s.settings.notify === m) s.settings.notify = 10; });
+      redraw();
+    };
     on('startRange', (t) => { set((s) => { s.settings.startRange = t.value || null; }); syncSame(box, 'startRange', t.value); });
     on('aiMode', (t) => { if (window.ScheduleAI && window.ScheduleAI.setMode) window.ScheduleAI.setMode(t.value); });
     on('dayStartHour', (t) => { ui.tlScroll = null; set((s) => { s.settings.dayStartHour = +t.value; }); });
@@ -602,6 +644,19 @@
         if (go === 'ranges') openRanges(() => openSettings('screen'));
         else if (go === 'layout') openLayoutModal();
         else if (go === 'perm') { try { await Notification.requestPermission(); } catch (e) { /* 무시 */ } redraw(); }
+        else if (go === 'lead-cancel') { ui.notifyAdding = false; redraw(); }
+        else if (go === 'lead-add') {
+          const num = Math.round(+$('[name="leadNum"]', box).value);
+          const mins = num * +$('[name="leadUnit"]', box).value;
+          if (!(num >= 1) || mins > 30 * 1440) { toast('1분에서 30일 사이로 써 주세요'); return; }
+          ui.notifyAdding = false;
+          set((s) => { const x = s.settings.notifyExtra || []; if (!BASE_LEADS.includes(mins) && !x.includes(mins)) x.push(mins); s.settings.notifyExtra = x.sort((p, q) => p - q); s.settings.notify = mins; });
+          toast(`알림: ${leadText(mins)}`);
+          redraw();
+        }
+        else if (go === 'reset') { ui.resetAsk = true; redraw(); }
+        else if (go === 'reset-no') { ui.resetAsk = false; redraw(); }
+        else if (go === 'reset-yes') { ui.resetAsk = false; resetAllSettings(); redraw(); }
       };
     }
   }
@@ -704,6 +759,7 @@
 
   function openSettings(tab = 'fav') {
     tab = SETTINGS_ALIAS[tab] || tab;
+    ui.notifyAdding = false; ui.resetAsk = false;
     if (!SETTINGS_PAGES.some((p) => p[0] === tab)) tab = 'fav';
     openModal(`
       <div class="set-wrap">
@@ -736,6 +792,7 @@
         const q = e.target.value.trim().replace(/\s+/g, '');
         if (!q) { show($('.set-nav .on', m) ? $('.set-nav .on', m).dataset.page : 'fav'); return; }
         const hits = [];
+        if (ROW_META.resetAll.join(' ').replace(/\s+/g, '').includes(q)) hits.push(['fav', 'resetAll', '⭐ 자주 쓰는 것 › 전체 설정 초기화']);
         for (const [k, ic, name] of SETTINGS_PAGES) {
           if (k === 'fav') continue;
           for (const r of PAGE_ROWS[k] || []) {
@@ -2031,7 +2088,7 @@
         <a href="https://search.naver.com/search.naver?query=${q}" target="_blank" rel="noopener">네이버 검색</a>
         <button type="button" data-act="ai">AI에게 묻기</button>
       </div>
-      <div class="peek-colors" title="색 빠르게 바꾸기">${COLORS.map((c) => `<button type="button" data-c="${c}" class="${c === ev.color ? 'on' : ''}" style="--c:${c}" aria-label="색 선택"></button>`).join('')}</div>
+      <div class="peek-colors" title="색 빠르게 변경">${COLORS.map((c) => `<button type="button" data-c="${c}" class="${c === ev.color ? 'on' : ''}" style="--c:${c}" aria-label="색 선택"></button>`).join('')}</div>
       <div class="peek-foot">
         <button type="button" class="btn sm danger" data-act="del">삭제</button>
         <button type="button" class="btn sm ghost" data-act="dup">복제</button>
@@ -2128,7 +2185,7 @@
       chips.push(`<span class="qp-chip"><b>시간</b>${r.start ? `${r.start}–${r.end}` : '종일'}</span>`);
       if (r.ambiguousHour && r.start) {
         const isPm = toMin(r.start) >= 12 * 60;
-        chips.push(`<button type="button" class="qp-flip" id="qp-flip" title="오전/오후 바꾸기">${isPm ? '오후 ⇄ 오전' : '오전 ⇄ 오후'}</button>`);
+        chips.push(`<button type="button" class="qp-flip" id="qp-flip" title="오전/오후 변경">${isPm ? '오후 ⇄ 오전' : '오전 ⇄ 오후'}</button>`);
       }
     }
     if (r.location) chips.push(`<span class="qp-chip"><b>장소</b>${esc(r.location)}</span>`);
@@ -2153,7 +2210,7 @@
     const r = quickParse();
     box.innerHTML = `
       <div class="qp-row">
-        <button class="qp-type ${r.type}" id="qp-type" title="눌러서 종류 바꾸기">${r.type === 'event' ? '일정' : '할 일'}</button>
+        <button class="qp-type ${r.type}" id="qp-type" title="눌러서 종류 변경">${r.type === 'event' ? '일정' : '할 일'}</button>
         <span class="qp-title">${esc(r.title) || '<span style="color:var(--faint)">(제목 없음)</span>'}</span>
         ${describeParse(r)}
       </div>
@@ -2519,7 +2576,7 @@
       <label class="field"><span>메모</span><textarea name="memo">${esc(d.memo)}</textarea></label>
       <div class="modal-actions">
         ${isNew ? '' : '<button type="button" class="btn danger" data-act="delete">삭제</button>'}
-        ${isNew ? '' : '<button type="button" class="btn" data-act="toevent">일정으로 바꾸기</button>'}
+        ${isNew ? '' : '<button type="button" class="btn" data-act="toevent">일정으로 변경</button>'}
         <span class="spacer"></span>
         <button type="button" class="btn" data-act="cancel">취소</button>
         <button type="button" class="btn primary" data-act="save">저장</button>
@@ -2815,14 +2872,14 @@
     const DRAG = [
       ['↕️', '일정을 위아래로 끌기', '시간 옮기기 (끝에 가면 저절로 스크롤)'],
       ['↔️', '일정을 시간표 왼쪽·오른쪽 끝에 잠깐 두기', '지난·다음 기간으로 넘어가기'],
-      ['📏', '일정 아래 끝을 끌기', '길이 바꾸기'],
+      ['📏', '일정 아래 끝을 끌기', '길이 변경'],
       ['🖱️', '빈 곳을 위아래로 끌기', '그 시간만큼 새 일정'],
       ['📅', '일정을 달력 날짜에 놓기', '그 날 같은 시간으로 옮기기'],
       ['✅', '할 일을 시간표·달력에 놓기', '일정으로 만들기 · 날짜 정하기'],
-      ['🔁', '일정을 할 일 목록에 놓기', '할 일로 바꾸기'],
+      ['🔁', '일정을 할 일 목록에 놓기', '할 일로 변경'],
       ['✨', '일정·할 일을 AI 도우미 창에 놓기', 'AI에게 그것에 대해 물어보기'],
       ['🗑', '화면 아래 🗑 칸에 놓기', '지우기 (휴지통에서 되살리기)'],
-      ['↔', '칸 사이 경계를 옆으로 끌기', '칸 너비 바꾸기 (두 번 누르면 같은 너비)'],
+      ['↔', '칸 사이 경계를 옆으로 끌기', '칸 너비 변경 (두 번 누르면 같은 너비)'],
     ];
     const KEYS = [['/', '빠른 입력칸으로'], ['Ctrl K', '찾기·명령'], ['Ctrl Z', '방금 한 일 되돌리기'], ['← →', '전날 · 다음 날'], ['T', '오늘로'], ['A', 'AI 도우미 열기·닫기'], ['?', '이 도움말'], ['Esc', '창 닫기 · 끌기 취소']];
     openModal(`
@@ -2834,9 +2891,9 @@
       </div>
       <div class="hp-body">
         <section data-pane="write">
-          <p class="hp-lead">위쪽 입력칸에 말하듯 쓰면 일정이 돼요. <b>써 보기</b>를 누르면 입력칸에 넣어 드려요.</p>
-          <div class="hp-ex">${EX.map(([t, k]) => `<div class="hp-row"><span class="hp-k">${k}</span><span class="hp-t">${esc(t)}</span><button class="btn sm" data-try="${esc(t)}">써 보기 ›</button></div>`).join('')}</div>
-          <p class="muted-s">"3시"처럼 오전·오후 없이 쓴 1~6시는 지금 <b>${state.settings.smallHour === 'am' ? '새벽' : '오후'}</b>으로 봐요. <button class="linklike" data-act="sh">바꾸기</button></p>
+          <p class="hp-lead">위쪽 입력칸에 말하듯 쓰면 일정이 돼요. <b>사용</b>을 누르면 입력칸에 넣어 드려요.</p>
+          <div class="hp-ex">${EX.map(([t, k]) => `<div class="hp-row"><span class="hp-k">${k}</span><span class="hp-t">${esc(t)}</span><button class="btn sm" data-try="${esc(t)}">사용 ›</button></div>`).join('')}</div>
+          <p class="muted-s">"3시"처럼 오전·오후 없이 쓴 1~6시는 지금 <b>${state.settings.smallHour === 'am' ? '오전' : '오후'}</b>으로 봐요. <button class="linklike" data-act="sh">변경</button></p>
         </section>
         <section data-pane="drag">${DRAG.map(([i, a, b]) => `<div class="hp-drag"><span class="hp-ic">${i}</span><div><b>${a}</b><small>${b}</small></div></div>`).join('')}</section>
         <section data-pane="keys"><div class="hp-keys">${KEYS.map(([k, t]) => `<div><kbd>${k}</kbd><span>${t}</span></div>`).join('')}</div></section>
@@ -2875,7 +2932,7 @@
       { label: '설정: AI', run: () => openSettings('ai') },
       { label: '새 일정 만들기', run: () => openEventModal({}, true) },
       { label: '새 할 일 만들기', run: () => openTaskModal({}, true) },
-      { label: '화면 배치 바꾸기', run: openLayoutModal },
+      { label: '화면 배치 변경', run: openLayoutModal },
       { label: '설정: 내 분류 (태그·중요도) 만들기', run: () => openSettings('props') },
       { label: '설정: 공휴일·음력·주 시작', run: () => openSettings('date') },
       ...[[1, '하루'], [3, '3일'], [7, '주간']].map(([v, l]) => ({ label: `타임라인 ${l} 보기`, run: () => setTimelineDays(v) })),
@@ -2894,7 +2951,7 @@
       { label: '설정: 저장·같이 쓰기 (백업·동기화)', run: () => openSettings('data') },
       ...(syncCfg.token ? [{ label: '지금 동기화', hint: syncStatus.text, run: syncNow }] : []),
       { label: '설정: 자주 쓰는 것 (테마·알림·1~6시)', run: () => openSettings('fav') },
-      { label: `${document.documentElement.dataset.theme === 'dark' ? '밝은' : '어두운'} 화면으로 바꾸기`,
+      { label: `${document.documentElement.dataset.theme === 'dark' ? '밝은' : '어두운'} 화면으로 변경`,
         run: () => mutate(null, (s) => { s.settings.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; }) },
       { label: '완료한 할 일 모두 지우기', run: () => mutate('완료한 할 일을 지웠습니다', (s) => { s.tasks = s.tasks.filter((t) => !t.done); }) },
       { label: '예시 데이터 넣기', run: () => mutate('예시 데이터를 넣었습니다', (s) => { const x = seed(); s.events = x.events; s.tasks = x.tasks; }) },
@@ -3341,7 +3398,7 @@ ${ask}
       <p>${esc(file.name)}: 일정 ${data.events.length}개, 할 일 ${data.tasks.length}개${data.savedAt ? ` (${esc(data.savedAt.slice(0, 10))} 저장)` : ''}</p>
       <div class="scope-list">
         <button class="btn primary" data-mode="merge">합치기: 지금 일정은 두고 백업에만 있는 것을 더함</button>
-        <button class="btn" data-mode="replace">바꾸기: 지금 일정을 모두 백업 내용으로 교체</button>
+        <button class="btn" data-mode="replace">변경: 지금 일정을 모두 백업 내용으로 교체</button>
       </div>
       <p class="muted-s">어느 쪽이든 되돌리기(Ctrl+Z)로 취소할 수 있습니다.</p>
       <div class="modal-actions"><span class="spacer"></span><button class="btn ghost" data-act="cancel">취소</button></div>`, (m) => {
@@ -3466,16 +3523,15 @@ ${ask}
         remind(e, ds, diff);
       }
     };
-    scan(todayStr(), 0);
-    if (nowMin + lead >= 24 * 60) scan(shiftYmd(todayStr(), 1), 24 * 60);
+    for (let d = 0; d * 24 * 60 <= nowMin + lead; d++) scan(shiftYmd(todayStr(), d), d * 24 * 60);
     if (changed) {
-      const old = Date.now() - 3 * 86400000;
+      const old = Date.now() - Math.max(3, Math.ceil(lead / 1440) + 2) * 86400000;
       for (const k of Object.keys(done)) if (done[k] < old) delete done[k];
       localStorage.setItem(NOTIFIED_KEY, JSON.stringify(done));
     }
   }
   function remind(e, ds, diff) {
-    const when = diff <= 0 ? '지금 시작' : diff >= 60 ? `${Math.round(diff / 60)}시간 후` : `${diff}분 후`;
+    const when = diff <= 0 ? '지금 시작' : diff >= 1440 ? `${Math.round(diff / 1440)}일 후` : diff >= 60 ? `${Math.round(diff / 60)}시간 후` : `${diff}분 후`;
     toast(`🔔 ${e.title} · ${when} (${e.start}${e.location ? ` · ${e.location}` : ''})`);
     if ('Notification' in window && Notification.permission === 'granted') {
       try {

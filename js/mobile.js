@@ -60,7 +60,7 @@
     s.tasks = Array.isArray(s.tasks) ? s.tasks : [];
     s.trash = Array.isArray(s.trash) ? s.trash : [];
     s.tomb = s.tomb && typeof s.tomb === 'object' ? s.tomb : {};
-    s.settings = Object.assign({ showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, theme: 'system', smallHour: 'am', notify: 10, nowLine: false }, s.settings || {});
+    s.settings = Object.assign({ showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false }, s.settings || {});
     return s;
   }
   function load() {
@@ -409,7 +409,7 @@
           }
           return `<div class="rt-card" data-id="${t.id}"><div class="rt-head"><b>${esc(t.name)}</b><small>${t.items.length}개</small></div>
             ${routineBar(t.items)}
-            ${extra || `<div class="btns"><button class="btn primary" data-act="apply">넣기…</button><button class="btn" data-act="edit">고치기</button><button class="btn danger" data-act="del">삭제</button></div>`}</div>`;
+            ${extra || `<div class="btns"><button class="btn primary" data-act="apply">넣기…</button><button class="btn" data-act="edit">수정</button><button class="btn danger" data-act="del">삭제</button></div>`}</div>`;
         }).join('') || '<p class="muted">아직 루틴이 없어요.</p>'}
         <div class="btns"><button class="btn" data-act="save-day">＋ ${esc(shortDate(date))} 시간표를 루틴으로</button><button class="btn" data-act="blank">＋ 빈 루틴</button></div>`;
       bindKind(m, () => date, () => '');
@@ -487,8 +487,8 @@
     const AI = [['＋ → ✨ AI에게', '부탁을 쓰면 고른 AI가 열려요 (무료)'], ['답 복사 → 붙여넣기', '"일정:" 줄을 찾아 골라 넣어요'], ['일정을 ✨에 놓기', '길·주차·준비물 같은 질문 버튼']];
     openSheet(`<h3 class="sh-title">사용법</h3>
       <div class="seg hp-seg"><button data-tab="write">✍️ 쓰기</button><button data-tab="touch">👆 누르기·끌기</button><button data-tab="ai">✨ AI</button></div>
-      <section data-pane="write"><p class="muted">위 칸에 말하듯 쓰면 일정이 돼요. <b>써 보기</b>를 누르면 칸에 넣어 드려요.</p>
-        ${EX.map(([t, k]) => `<div class="hp-row"><span><small>${k}</small><b>${esc(t)}</b></span><button class="btn sm" data-try="${esc(t)}">써 보기</button></div>`).join('')}</section>
+      <section data-pane="write"><p class="muted">위 칸에 말하듯 쓰면 일정이 돼요. <b>사용</b>을 누르면 칸에 넣어 드려요.</p>
+        ${EX.map(([t, k]) => `<div class="hp-row"><span><small>${k}</small><b>${esc(t)}</b></span><button class="btn sm" data-try="${esc(t)}">사용</button></div>`).join('')}</section>
       <section data-pane="touch">${TOUCH.map(([i, a, b]) => `<div class="hp-row"><i class="hp-ic">${i}</i><span><b>${a}</b><small>${b}</small></span></div>`).join('')}</section>
       <section data-pane="ai">${AI.map(([a, b]) => `<div class="hp-row"><span><b>${a}</b><small>${b}</small></span></div>`).join('')}</section>
       <button class="btn wide" data-close>닫기</button>`, (m) => {
@@ -537,7 +537,7 @@
       openSheet(`<h3 class="sh-title">저장한 파일 불러오기</h3>
         <p class="muted">${esc(file.name)} · 일정 ${data.events.length}개, 할 일 ${data.tasks.length}개</p>
         <button class="btn primary wide" data-mode="merge">합치기 (지금 일정은 두고 더하기)</button>
-        <button class="btn wide" data-mode="replace">바꾸기 (지금 일정을 파일 내용으로)</button>
+        <button class="btn wide" data-mode="replace">변경 (지금 일정을 파일 내용으로)</button>
         <button class="btn ghost wide" data-close>취소</button>`, (m) => {
         for (const b of $$('[data-mode]', m)) b.onclick = () => {
           closeSheet();
@@ -1063,7 +1063,7 @@
         <div class="tk ${t.done ? 'done' : ''}" data-id="${t.id}">
           <button class="chk" aria-label="${t.done ? '완료 취소' : '완료'}">${t.done ? '✓' : ''}</button>
           <div class="tk-body">
-            <button class="tk-date ${dateCls}" data-date-of="${t.id}" aria-label="날짜 바꾸기">📅 ${t.date ? esc(whenText(t.date)) : '날짜 정하기'}</button>
+            <button class="tk-date ${dateCls}" data-date-of="${t.id}" aria-label="날짜 변경">📅 ${t.date ? esc(whenText(t.date)) : '날짜 정하기'}</button>
             <div class="tk-title">${esc(t.title)}</div>
             <div class="tk-meta">${t.repeat ? `<span>↻ ${esc(K.repeatLabel(t.repeat, t.date || today))}</span>` : ''}${subs.length ? `<span>☰ ${sd}/${subs.length}</span>` : ''}${t.memo ? '<span>메모</span>' : ''}</div>
           </div>
@@ -1198,7 +1198,7 @@
           <label class="lp lp-any ${look.accent ? 'on' : ''}" style="--c:${look.accent || '#4c6ef5'};--b:#f4f5f7"><i></i><span>직접</span><input type="color" name="accent" value="${look.accent || '#4c6ef5'}"></label></div>
         <div class="drop-file" data-drop role="button" tabindex="0">
           ${bg ? `<img src="${bg}" alt="">` : '<span class="df-ic" aria-hidden="true">🖼️</span>'}
-          <b>${bg ? '배경 사진 바꾸기' : '배경 사진 넣기'}</b>
+          <b>${bg ? '배경 사진 변경' : '배경 사진 넣기'}</b>
           <small>사진이나 테마 파일(.json)을 여기로 끌어다 놓거나, 눌러서 고르세요</small>
           <input type="file" accept="image/*,.json,application/json" hidden>
         </div>
@@ -1216,14 +1216,17 @@
           <button class="btn ghost" data-act="look-reset">처음 모양으로</button>
         </div>
       </section>
-      <section class="mo-card" data-words="날짜 시간 3시 오전 오후 새벽 한 주 일요일 월요일 공휴일 음력">
+      <section class="mo-card" data-words="날짜 시간 3시 오전 오후 새벽 1~6시 한 주 일요일 월요일 공휴일 음력">
         <h3>🕒 날짜·시간</h3>
         <div class="s-list">
-          ${sRow('smallHour', '"3시"라고만 쓰면', '빠른 입력에서 오전·오후 없이 1~6시를 쓸 때', sSel('smallHour', [['pm', '오후 3시'], ['am', '새벽 3시']], st.smallHour))}
+          ${sRow('smallHour', '오전·오후 없이 쓴 1~6시', `예: "3시 회의" → ${st.smallHour === 'am' ? '오전 3:00' : '오후 3:00'}`, sSel('smallHour', [['am', '오전'], ['pm', '오후']], st.smallHour))}
           ${sRow('weekStart', '한 주는 무슨 요일부터', '주간 칸과 달력', sSel('weekStart', [[0, '일요일'], [1, '월요일']], st.weekStart))}
           ${sRow('showHolidays', '공휴일 보이기', '대체공휴일도 빨간 날로', sTog('showHolidays', st.showHolidays))}
           ${K.supportsLunar ? sRow('lunar', '음력 날짜', '', sSel('lunar', [['off', '안 보이기'], ['some', '1일·15일만'], ['all', '매일']], st.lunar)) : ''}
         </div>
+      </section>
+      <section class="mo-card" data-words="초기화 처음 기본값 되돌리기 리셋 설정 지우기">
+        ${sRow('resetAll', '⚙️ 전체 설정 초기화', '설정만 처음 상태로 돌려요. 일정·할 일·분류·루틴은 그대로예요', '<button class="btn sm" data-act="reset-all">초기화</button>')}
       </section>
       <section class="mo-card" data-words="하루 루틴 템플릿 반복 저장 넣기">
         ${sRow('routines', '🗓 하루 루틴', `자주 반복하는 하루를 한 번에 넣어요 · ${(state.templates || []).length}개`, '<button class="btn sm" data-act="routines">열기</button>')}
@@ -1313,6 +1316,14 @@
     // 설정 줄
     f('theme').onchange = (e) => mutate(null, (s) => { s.settings.theme = e.target.value; });
     f('smallHour').onchange = (e) => mutate(null, (s) => { s.settings.smallHour = e.target.value; });
+    a('reset-all', () => {
+      if (!confirm('설정을 처음 상태로 되돌릴까요?\n일정·할 일·분류·루틴은 그대로예요.')) return;
+      mutate('설정을 처음 상태로 되돌렸습니다', (s) => {
+        const keep = { ranges: s.settings.ranges, myLayouts: s.settings.myLayouts, notifyExtra: s.settings.notifyExtra };
+        s.settings = Object.assign({ showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false, ranges: [], rangeButtons: null, startRange: null, myLayouts: [] }, keep);
+      });
+      applyTheme();
+    });
     f('nowLine').onchange = (e) => mutate(null, (s) => { s.settings.nowLine = e.target.checked; });
     f('weekStart').onchange = (e) => mutate(null, (s) => { s.settings.weekStart = +e.target.value; });
     f('showHolidays').onchange = (e) => mutate(null, (s) => { s.settings.showHolidays = e.target.checked; });
