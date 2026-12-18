@@ -12,7 +12,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const ITEM_KEYS = ['events', 'tasks'];
+  const ITEM_KEYS = ['events', 'tasks', 'notes']; // notes: 하루 마무리 "오늘 한 줄" { id: 'n' + 날짜, date, text }
   const META_KEYS = ['props', 'templates', 'settings'];
   const TOMB_DAYS = 120;
   const TRASH_MAX = 300;
@@ -43,7 +43,7 @@
   /** 지운 항목 목록 (휴지통에 넣을 것): before에는 있고 after에는 없는 것 */
   function removedItems(before, after) {
     const out = [];
-    for (const key of ITEM_KEYS) {
+    for (const key of ['events', 'tasks']) { // 휴지통은 일정·할 일만
       const cur = new Set((after[key] || []).map((x) => x.id));
       for (const x of before[key] || []) if (!cur.has(x.id)) out.push({ kind: key === 'events' ? 'event' : 'task', item: x });
     }
@@ -88,7 +88,7 @@
   function payload(s) {
     return {
       app: 'schedule', version: 1, savedAt: new Date().toISOString(),
-      events: s.events, tasks: s.tasks, tomb: s.tomb || {}, metaU: s.metaU || 0,
+      events: s.events, tasks: s.tasks, notes: s.notes || [], tomb: s.tomb || {}, metaU: s.metaU || 0,
       props: s.props, templates: s.templates, settings: s.settings, trash: s.trash || [],
     };
   }

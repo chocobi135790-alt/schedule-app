@@ -58,9 +58,10 @@
     s.version = s.version || 1;
     s.events = Array.isArray(s.events) ? s.events : [];
     s.tasks = Array.isArray(s.tasks) ? s.tasks : [];
+    s.notes = Array.isArray(s.notes) ? s.notes : [];
     s.trash = Array.isArray(s.trash) ? s.trash : [];
     s.tomb = s.tomb && typeof s.tomb === 'object' ? s.tomb : {};
-    s.settings = Object.assign({ showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, dayEnd: 22, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false }, s.settings || {});
+    s.settings = Object.assign({ showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, dayEnd: 22, wrapHour: 21, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false }, s.settings || {});
     return s;
   }
   function load() {
@@ -546,7 +547,7 @@
           const replace = b.dataset.mode === 'replace';
           mutate(replace ? '파일 내용으로 바꿨어요' : '파일을 합쳤어요', (s) => {
             const next = withDefaults(replace ? JSON.parse(JSON.stringify(data)) : S.merge(JSON.parse(JSON.stringify(s)), data));
-            for (const k of ['events', 'tasks', 'props', 'templates', 'settings']) if (next[k] !== undefined) s[k] = next[k];
+            for (const k of ['events', 'tasks', 'notes', 'props', 'templates', 'settings']) if (next[k] !== undefined) s[k] = next[k];
           });
         };
       });
@@ -652,6 +653,65 @@
     }
     return items;
   }
+  /* ───────── 하루 마무리 (PC와 같은 규칙: 저녁에 한 번, 남은 할 일이 있을 때만) ───────── */
+  const WRAP_KEY = 'schedule.wrapShown';
+  const noteOf = (ds) => (state.notes || []).find((n) => n.date === ds);
+  const wrapLeft = (ds) => state.tasks.filter((t) => !t.done && !t.repeat && t.date && t.date <= ds);
+  function maybeWrap() {
+    const h = state.settings.wrapHour == null ? 21 : state.settings.wrapHour;
+    const today = todayStr();
+    if (!h || document.hidden || sheetOpen || new Date().getHours() < h || localStorage.getItem(WRAP_KEY) === today) return;
+    if (!wrapLeft(today).length) return;
+    openWrap();
+  }
+  function openWrap() {
+    const today = todayStr();
+    localStorage.setItem(WRAP_KEY, today);
+    const left = wrapLeft(today);
+    const nowM = new Date().getHours() * 60 + new Date().getMinutes();
+    const evDone = eventsOn(today).filter((e) => !e.start || isMulti(e) || toMin(e.end || e.start) <= nowM).length;
+    const tmr = shiftYmd(today, 1);
+    const first = eventsOn(tmr).filter((e) => e.start && !isMulti(e)).sort((a, b) => toMin(a.start) - toMin(b.start))[0];
+    const pick = {};
+    for (const t of left) pick[t.id] = 'tmr';
+    const note = noteOf(today);
+    openSheet(`<h2 class="wr-h">오늘 마무리</h2>
+      <p class="muted wr-sub">일정 ${evDone}개 끝 · 할 일 ${left.length}개 남음</p>
+      <div class="wr-list">${left.map((t) => `<div class="wr-row" data-wr="${t.id}"><span class="wr-t">${esc(t.title)}${t.date < today ? ` <small>${esc(whenText(t.date).split(' · ')[0])}부터</small>` : ''}</span>
+        <span class="wr-btns"><button class="btn" data-c="tmr">내일로</button><label class="btn wr-dbtn" data-c="date"><span>날짜</span><input type="date" class="wr-date" aria-label="옮길 날짜"></label></span></div>`).join('')}</div>
+      <label class="wr-note">오늘 한 줄 <input name="note" maxlength="200" placeholder="오늘 어땠나요?" value="${esc(note ? note.text : '')}"></label>
+      <button class="btn primary wide" data-act="finish">마무리하고 내일 보기 →</button>
+      <p class="muted wr-next">${first ? `내일 첫 일정 ${esc(first.start)} ${esc(first.title)}` : '내일은 아직 일정이 없어요'} · <button class="link" data-close>나중에</button></p>`, (m) => {
+      const paint = () => {
+        for (const r of $$('[data-wr]', m)) {
+          const c = pick[r.dataset.wr] || '';
+          $('[data-c="tmr"]', r).classList.toggle('primary', c === 'tmr');
+          const db = $('[data-c="date"]', r);
+          db.classList.toggle('primary', c.startsWith('date:'));
+          $('span', db).textContent = c.startsWith('date:') ? whenText(c.slice(5)).split(' · ')[0] : '날짜';
+          r.classList.toggle('keep', !c);
+        }
+      };
+      for (const r of $$('[data-wr]', m)) {
+        const id = r.dataset.wr;
+        $('[data-c="tmr"]', r).onclick = () => { pick[id] = pick[id] === 'tmr' ? '' : 'tmr'; paint(); };
+        $('.wr-date', r).onchange = (e) => { if (e.target.value) pick[id] = `date:${e.target.value}`; paint(); };
+      }
+      paint();
+      $('[data-act="finish"]', m).onclick = () => {
+        const text = $('[name="note"]', m).value.trim();
+        const moves = Object.entries(pick).filter(([, c]) => c);
+        closeSheet();
+        mutate(`오늘 마무리${moves.length ? ` · 할 일 ${moves.length}개 정리` : ''}${text ? ' · 한 줄 남김' : ''}`, (s) => {
+          for (const [id, c] of moves) { const t = findTask(s, id); if (t) t.date = c === 'tmr' ? tmr : c === 'none' ? null : c.slice(5); }
+          s.notes = (s.notes || []).filter((x) => x.date !== today);
+          if (text) s.notes.push({ id: `n${today}`, date: today, text });
+        });
+        setDate(tmr); ui.tab = 'day'; render();
+      };
+    });
+  }
+
   /* ───────── 오늘 너무 많아요 (PC와 같은 계산) ───────── */
   function dayLoad(ds) {
     const today = todayStr();
@@ -914,6 +974,7 @@
         ${multi ? '' : overCardHtml(ds)}
         ${fh.bar}
         ${allday.length ? `<div class="d-allday">${allday.map(({ e, d }) => `<button class="ad-chip" data-id="${e.id}" data-date="${d}" style="--c:${e.color || COLORS[0]}">${multi ? `<em>${parseYmd(d).getDate()}일</em> ` : ''}${isMulti(e) && e.date < d ? '← ' : ''}${esc(e.title)}${isMulti(e) && e.endDate > d ? ' →' : ''}</button>`).join('')}</div>` : ''}
+        ${!multi && noteOf(ds) ? `<p class="m-note">“${esc(noteOf(ds).text)}”</p>` : ''}
         ${hint ? '<div class="coach">👆 일정을 <b>꾹 눌러 끌면</b> 시간을 옮겨요. 위 칸에 놓으면 시간만 빠지고, ✕에 놓으면 삭제돼요 <button data-coach-ok>알겠어요</button></div>' : ''}
         ${!evsAll.length ? `<p class="d-empty">위 칸에 날짜·시간을 말하듯 쓰면 바로 들어가요. 아래 빈 시간을 눌러도 돼요${!state.events.length && !state.tasks.length ? '<br><button class="link" data-goto-more>PC 일정 가져오기 ›</button>' : ''}</p>` : ''}
         ${dheads}
@@ -1476,6 +1537,7 @@
         <div class="s-list">
           ${sRow('smallHour', '오전·오후 없이 쓴 1~6시', `예: "3시" → ${st.smallHour === 'am' ? '오전 3:00' : '오후 3:00'} · 치과·회의 같은 말이 있으면 오후, 기상·공항이면 오전`, sSel('smallHour', [['am', '오전'], ['pm', '오후']], st.smallHour))}
           ${sRow('weekStart', '한 주는 무슨 요일부터', '주간 칸과 달력', sSel('weekStart', [[0, '일요일'], [1, '월요일']], st.weekStart))}
+          ${sRow('wrapHour', '하루 마무리', '저녁에 한 번, 남은 할 일을 내일로 넘기고 오늘 한 줄을 남겨요 <button class="link" data-act="wrap-now">지금 열기</button>', sSel('wrapHour', [[0, '끄기'], [19, '저녁 7시'], [20, '저녁 8시'], [21, '저녁 9시'], [22, '밤 10시'], [23, '밤 11시']], st.wrapHour == null ? 21 : st.wrapHour))}
           ${sRow('dayEnd', '하루 끝 시간', '이 시각까지를 하루로 봐요 · "너무 많아요"와 빈 시간에 넣기 기준', sSel('dayEnd', [18, 19, 20, 21, 22, 23, 24].map((h) => [h, h === 24 ? '자정' : `${h}시`]), st.dayEnd || 22))}
           ${sRow('showHolidays', '공휴일 보이기', '대체공휴일도 빨간 날로', sTog('showHolidays', st.showHolidays))}
           ${K.supportsLunar ? sRow('lunar', '음력 날짜', '', sSel('lunar', [['off', '안 보이기'], ['some', '1일·15일만'], ['all', '매일']], st.lunar)) : ''}
@@ -1576,13 +1638,16 @@
       if (!confirm('설정을 처음 상태로 되돌릴까요?\n일정·할 일·분류·루틴은 그대로예요.')) return;
       mutate('설정을 처음 상태로 되돌렸습니다', (s) => {
         const keep = { ranges: s.settings.ranges, myLayouts: s.settings.myLayouts, notifyExtra: s.settings.notifyExtra };
-        s.settings = Object.assign({ showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, dayEnd: 22, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false, ranges: [], rangeButtons: null, startRange: null, myLayouts: [] }, keep);
+        s.settings = Object.assign({ showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, dayEnd: 22, wrapHour: 21, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false, ranges: [], rangeButtons: null, startRange: null, myLayouts: [] }, keep);
       });
       applyTheme();
     });
     f('nowLine').onchange = (e) => mutate(null, (s) => { s.settings.nowLine = e.target.checked; });
     f('weekStart').onchange = (e) => mutate(null, (s) => { s.settings.weekStart = +e.target.value; });
     f('dayEnd').onchange = (e) => mutate(null, (s) => { s.settings.dayEnd = +e.target.value; });
+    f('wrapHour').onchange = (e) => mutate(null, (s) => { s.settings.wrapHour = +e.target.value; });
+    const wn = $('[data-act="wrap-now"]', main);
+    if (wn) wn.onclick = () => openWrap();
     f('showHolidays').onchange = (e) => mutate(null, (s) => { s.settings.showHolidays = e.target.checked; });
     if (f('lunar')) f('lunar').onchange = (e) => mutate(null, (s) => { s.settings.lunar = e.target.value; });
     // 기타
@@ -2727,6 +2792,10 @@ ${ask}
   // 날짜가 바뀌면(자정 넘김) 오늘 표시 갱신
   let lastDay = todayStr();
   setInterval(() => { if (todayStr() !== lastDay) { lastDay = todayStr(); if (!sheetOpen) render(); } }, 60 * 1000);
+  // 하루 마무리: 열 때 · 돌아올 때 · 1분마다
+  setTimeout(maybeWrap, 800);
+  setInterval(maybeWrap, 60 * 1000);
+  document.addEventListener('visibilitychange', () => setTimeout(maybeWrap, 400));
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
   window.MobileApp = { state: () => state, render, undo };
 })();

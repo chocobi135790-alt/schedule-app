@@ -81,7 +81,7 @@
 
   function defaultSettings() {
     // smallHour: 숫자만 쓴 1~6시를 오전('am')/오후('pm')로, notify: 시작 몇 분 전 알림 (0=끔)
-    return { showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, dayEnd: 22, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false, ranges: [], rangeButtons: null, startRange: null, myLayouts: [] };
+    return { showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, dayEnd: 22, wrapHour: 21, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false, ranges: [], rangeButtons: null, startRange: null, myLayouts: [] };
   }
 
   // 처음 여는 사람은 빈 상태로 시작 (예시는 Ctrl+K → "예시 데이터 넣기")
@@ -126,6 +126,7 @@
   function normalize(s) {
     s.events = Array.isArray(s.events) ? s.events : [];
     s.tasks = Array.isArray(s.tasks) ? s.tasks : [];
+    s.notes = Array.isArray(s.notes) ? s.notes : [];
     if (!Array.isArray(s.props)) s.props = defaultProps();
     if (!Array.isArray(s.templates)) s.templates = [];
     s.settings = Object.assign(defaultSettings(), s.settings || {});
@@ -524,7 +525,7 @@
     fav: ['theme', 'smallHour', 'notify', 'startRange', 'aiMode', 'resetAll'],
     screen: ['theme', 'rangeBtns', 'startRange', 'layout', 'dayStartHour', 'nowLine'],
     date: ['showHolidays', 'lunar', 'weekStart', 'smallHour', 'dayEnd'],
-    notify: ['notify', 'notifyPerm'],
+    notify: ['notify', 'notifyPerm', 'wrapHour'],
   };
   // 찾기용: 줄 이름과 비슷한 말
   const ROW_META = {
@@ -541,6 +542,7 @@
     showHolidays: ['공휴일 보이기', '대체공휴일 빨간 날'],
     lunar: ['음력 날짜', '음력 1일 15일'],
     weekStart: ['한 주는 무슨 요일부터', '일요일 월요일 주 시작'],
+    wrapHour: ['하루 마무리', '저녁 정리 마무리 남은 할 일 내일로 한 줄 일기 회고'],
     dayEnd: ['하루 끝 시간', '저녁 밤 잠 몇 시까지 너무 많아요 넘쳐요 빈 시간'],
     notifyPerm: ['컴퓨터 알림', '알림 허용 권한'],
   };
@@ -613,6 +615,7 @@
       case 'nowLine': return sRow(key, '지금 시각 빨간 줄', '시간표에 현재 시각을 선으로 보여 줘요', sTog('nowLine', st.nowLine));
       case 'showHolidays': return sRow(key, '공휴일 보이기', '대체공휴일도 빨간 날로 보여요', sTog('showHolidays', st.showHolidays));
       case 'lunar': return sRow(key, '음력 날짜', K.supportsLunar ? '달력 날짜 옆에 작게 보여요' : '이 브라우저는 음력 계산을 지원하지 않아요', sSel('lunar', [['off', '보이지 않기'], ['some', '1일·15일만'], ['all', '매일']], st.lunar));
+      case 'wrapHour': return sRow(key, '하루 마무리', '저녁에 한 번, 남은 할 일을 내일로 넘기고 오늘 한 줄을 남겨요 (남은 할 일이 있을 때만)', sSel('wrapHour', [[0, '끄기'], [19, '저녁 7시'], [20, '저녁 8시'], [21, '저녁 9시'], [22, '밤 10시'], [23, '밤 11시']], st.wrapHour == null ? 21 : st.wrapHour));
       case 'dayEnd': return sRow(key, '하루 끝 시간', '이 시각까지를 하루로 봐요 · "너무 많아요"와 빈 시간에 넣기 기준', sSel('dayEnd', [18, 19, 20, 21, 22, 23, 24].map((h) => [h, h === 24 ? '자정' : `${h}시`]), st.dayEnd || 22));
       case 'weekStart': return sRow(key, '한 주는 무슨 요일부터', '달력과 "주" 기간에 적용돼요', sSel('weekStart', [[0, '일요일'], [1, '월요일']], st.weekStart));
       case 'notifyPerm': {
@@ -651,6 +654,7 @@
     on('lunar', (t) => set((s) => { s.settings.lunar = t.value; }));
     on('weekStart', (t) => set((s) => { s.settings.weekStart = +t.value; }));
     on('dayEnd', (t) => set((s) => { s.settings.dayEnd = +t.value; }));
+    on('wrapHour', (t) => set((s) => { s.settings.wrapHour = +t.value; }));
     for (const b of $$('[data-go]', box)) {
       b.onclick = async () => {
         const go = b.dataset.go;
@@ -1121,6 +1125,7 @@
     return `<section class="cal-agenda" aria-label="선택한 날 일정">
       <div class="ag-head"><b>${formatDateKo(ds)}</b>${hol ? `<span class="ag-hol">${esc(hol)}</span>` : ''}
         <button class="btn sm" data-ag="new">+ 일정</button></div>
+      ${noteOf(ds) ? `<p class="ag-note" title="하루 마무리에서 남긴 한 줄">“${esc(noteOf(ds).text)}”</p>` : ''}
       ${evRows || taskRows ? evRows + taskRows : '<div class="ag-empty">일정이 없습니다. + 일정으로 추가하세요.</div>'}
     </section>`;
   }
@@ -1479,6 +1484,90 @@
     }
     return items;
   }
+  /* ───────── 하루 마무리: 저녁에 한 번, 남은 할 일 정리 + 오늘 한 줄 ───────── */
+  const WRAP_KEY = 'schedule.wrapShown';
+  const noteOf = (ds) => (state.notes || []).find((n) => n.date === ds);
+  function wrapLeft(ds) { return state.tasks.filter((t) => !t.done && !t.repeat && t.date && t.date <= ds); }
+  function maybeWrap() {
+    const h = state.settings.wrapHour == null ? 21 : state.settings.wrapHour;
+    const today = todayStr();
+    if (!h || new Date().getHours() < h || localStorage.getItem(WRAP_KEY) === today) return;
+    if (!$('#modal-root').hidden || !$('#palette-root').hidden) return;
+    if (!wrapLeft(today).length) return;
+    openWrap();
+  }
+  function openWrap() {
+    const today = todayStr();
+    localStorage.setItem(WRAP_KEY, today);
+    const nowM = new Date().getHours() * 60 + new Date().getMinutes();
+    const evDone = eventsOn(today).filter((e) => !e.start || isMulti(e) || toMin(e.end || e.start) <= nowM).length;
+    const doneT = state.tasks.filter((t) => t.done && t.date === today);
+    const left = wrapLeft(today);
+    const tmr = ymd(addDays(parseYmd(today), 1));
+    const first = eventsOn(tmr).filter((e) => e.start && !isMulti(e)).sort((a, b) => toMin(a.start) - toMin(b.start))[0];
+    const pick = {}; // 할 일 id → 'tmr' | 'date:YYYY-MM-DD' | 'none' | (없으면 그대로)
+    for (const t of left) pick[t.id] = 'tmr';
+    const h = state.settings.wrapHour == null ? 21 : state.settings.wrapHour;
+    const note = noteOf(today);
+    openModal(`
+      <div class="wrap-modal">
+        <h3>오늘 마무리</h3>
+        <p class="muted-s wr-sub">${esc(formatDateKo(today))} · 저녁 ${h > 12 ? h - 12 : h}시에 한 번 물어봐요 <button type="button" class="link" data-wr-set>설정에서 바꾸기</button></p>
+        <div class="wr-stats"><div><b>${evDone}</b><small>끝낸 일정</small></div><div class="ok"><b>${doneT.length}</b><small>끝낸 할 일</small></div><div class="left"><b>${left.length}</b><small>남은 할 일</small></div></div>
+        <ul class="wr-list">
+          ${doneT.map((t) => `<li class="done"><span>✓ ${esc(t.title)}</span></li>`).join('')}
+          ${left.map((t) => `<li data-wr="${t.id}"><span class="wr-t">${esc(t.title)}${t.date < today ? ` <small>${esc(formatDateKo(t.date).replace(/ \(.\)$/, ''))}부터</small>` : ''}</span>
+            <span class="wr-btns"><button type="button" class="btn sm" data-c="tmr">내일로</button><button type="button" class="btn sm" data-c="date">날짜…</button><button type="button" class="btn sm" data-c="none" title="날짜를 빼서 '날짜 없음'으로">빼기</button><input type="date" class="wr-date" hidden></span></li>`).join('')}
+        </ul>
+        <label class="field"><span>오늘 한 줄</span><input type="text" name="note" maxlength="200" placeholder="오늘 어땠나요?" value="${esc(note ? note.text : '')}"></label>
+        <div class="modal-actions">
+          <span class="muted-s wr-next">${first ? `내일 첫 일정: ${esc(first.start)} ${esc(first.title)}` : '내일은 아직 일정이 없어요'}</span>
+          <span class="spacer"></span>
+          <button type="button" class="btn" data-act="later">나중에</button>
+          <button type="button" class="btn primary" data-act="finish">마무리하고 내일 보기 →</button>
+        </div>
+      </div>`, (m) => {
+      const paint = () => {
+        for (const li of $$('[data-wr]', m)) {
+          const c = pick[li.dataset.wr] || '';
+          for (const b of $$('[data-c]', li)) b.classList.toggle('primary', c === b.dataset.c || (b.dataset.c === 'date' && c.startsWith('date:')));
+          const di = $('.wr-date', li);
+          di.hidden = !c.startsWith('date:');
+          li.classList.toggle('keep', !c);
+        }
+      };
+      for (const li of $$('[data-wr]', m)) {
+        const id = li.dataset.wr;
+        for (const b of $$('[data-c]', li)) b.onclick = () => {
+          const c = b.dataset.c;
+          if (c === 'date') { const di = $('.wr-date', li); pick[id] = `date:${di.value || ymd(addDays(parseYmd(today), 2))}`; di.value = pick[id].slice(5); }
+          else pick[id] = pick[id] === c ? '' : c; // 한 번 더 누르면 그대로 두기
+          paint();
+        };
+        $('.wr-date', li).onchange = (e) => { if (e.target.value) pick[id] = `date:${e.target.value}`; paint(); };
+      }
+      paint();
+      $('[data-wr-set]', m).onclick = () => { closeModal(); openSettings('notify'); };
+      $('[data-act="later"]', m).onclick = closeModal;
+      $('[data-act="finish"]', m).onclick = () => {
+        const text = $('[name="note"]', m).value.trim();
+        const moves = Object.entries(pick).filter(([, c]) => c);
+        closeModal();
+        const n = moves.length;
+        mutate(`오늘 마무리${n ? ` · 할 일 ${n}개 정리` : ''}${text ? ' · 한 줄 남김' : ''}`, (s) => {
+          for (const [id, c] of moves) {
+            const t = findTask(s, id);
+            if (!t) continue;
+            t.date = c === 'tmr' ? tmr : c === 'none' ? null : c.slice(5);
+          }
+          s.notes = (s.notes || []).filter((x) => x.date !== today);
+          if (text) s.notes.push({ id: `n${today}`, date: today, text });
+        });
+        goDate(tmr);
+      };
+    });
+  }
+
   /* ───────── 오늘 너무 많아요: 남은 시간보다 일정+할 일이 많으면 알려 주고 내일로 ───────── */
   const dayEndH = () => state.settings.dayEnd || 22;
   function dayLoad(ds) {
@@ -3157,6 +3246,7 @@
       { label: '새 할 일 만들기', run: () => openTaskModal({}, true) },
       { label: '화면 배치 변경', run: openLayoutModal },
       { label: '설정: 내 분류 (태그·중요도) 만들기', run: () => openSettings('props') },
+      { label: '하루 마무리 열기 (남은 할 일 정리 · 오늘 한 줄)', run: () => openWrap() },
       { label: '설정: 공휴일·음력·주 시작', run: () => openSettings('date') },
       ...[[1, '하루'], [3, '3일'], [7, '주간']].map(([v, l]) => ({ label: `타임라인 ${l} 보기`, run: () => setTimelineDays(v) })),
       { label: '하루 루틴 열기', run: openTemplates },
@@ -3708,7 +3798,7 @@ ${ask}
         const replace = b.dataset.mode === 'replace';
         mutate(replace ? '백업 내용으로 바꿨습니다' : '백업을 합쳤습니다', (s) => {
           const next = replace ? normalize(JSON.parse(JSON.stringify(data))) : normalize(S.merge(JSON.parse(JSON.stringify(s)), data));
-          for (const k of ['events', 'tasks', 'props', 'templates', 'settings']) s[k] = next[k];
+          for (const k of ['events', 'tasks', 'notes', 'props', 'templates', 'settings']) s[k] = next[k];
           if (!replace) s.trash = next.trash;
         });
       };
@@ -3944,6 +4034,9 @@ ${ask}
   // 알림: 30초마다 확인
   checkReminders();
   setInterval(checkReminders, 30 * 1000);
+  // 하루 마무리: 저녁에 한 번 (열 때 + 1분마다 확인)
+  setTimeout(maybeWrap, 800);
+  setInterval(() => { if (!document.hidden) maybeWrap(); }, 60 * 1000);
   // 앱처럼 설치 (웹 주소로 열었을 때만. 파일로 열면 건너뜀)
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     navigator.serviceWorker.register('sw.js').catch(() => { /* 설치 기능 없이도 동작 */ });

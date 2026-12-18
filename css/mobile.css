@@ -889,3 +889,21 @@ svg.ic {
 .dd-tog { display: flex !important; flex-direction: row !important; align-items: center; gap: 8px; min-height: 40px; }
 .dd-tog input { width: 20px; height: 20px; }
 .dd-opts[hidden] { display: none; }
+
+/* 시안 ⑤ 하루 마무리 — 기능용 기본 모양 (다듬기는 재미나이) */
+.wr-h { margin-bottom: 2px; }
+.wr-sub { margin: 0 0 8px; }
+.wr-list { border-top: 1px solid var(--line-soft); margin-bottom: 12px; }
+.wr-row { display: flex; align-items: center; gap: 8px; min-height: 56px; border-bottom: 1px solid var(--line-soft); }
+.wr-row .wr-t { flex: 1; min-width: 0; font-size: 15px; }
+.wr-row .wr-t small { color: var(--muted); font-size: 12px; }
+.wr-row.keep .wr-t { color: var(--muted); }
+.wr-btns { display: flex; gap: 6px; }
+.wr-btns .btn { min-height: 44px; padding: 0 14px; }
+.wr-dbtn { position: relative; display: inline-flex; align-items: center; overflow: hidden; }
+.wr-dbtn input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; }
+.wr-note { display: block; font-weight: 700; margin-bottom: 12px; }
+.wr-note input { margin-top: 6px; }
+.wr-next { text-align: center; margin-top: 8px; }
+.wr-next .link { background: none; border: 0; color: var(--accent); font-weight: 700; min-height: 40px; }
+.m-note { margin: 6px 14px 0; font-size: 13px; color: var(--muted); font-style: italic; }

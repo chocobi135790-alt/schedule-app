@@ -1435,3 +1435,24 @@ body.drag-event:not(.tl-moving) .allday-wrap.empty { display: block; }
 .dd-opts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
 .dd-opts[hidden] { display: none; }
 .dd-opts select { margin-left: 4px; }
+
+/* 시안 ⑤ 하루 마무리 — 기능용 기본 모양 (다듬기는 재미나이) */
+.wrap-modal h3 { margin-bottom: 2px; }
+.wr-sub { margin: 0 0 12px; }
+.wr-sub .link { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; font-size: inherit; }
+.wr-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.wr-stats div { background: var(--line-soft); border-radius: 12px; padding: 10px; text-align: center; }
+.wr-stats b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+.wr-stats small { font-size: 12px; color: var(--muted); }
+.wr-stats .ok b { color: #2f9e44; }
+.wr-stats .left b { color: #e8590c; }
+.wr-list { list-style: none; margin: 0 0 12px; padding: 0; border-top: 1px solid var(--line-soft); }
+.wr-list li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); font-size: 13.5px; }
+.wr-list li.done span { color: var(--faint); text-decoration: line-through; }
+.wr-list li.keep .wr-t { color: var(--muted); }
+.wr-t { flex: 1; min-width: 0; }
+.wr-t small { color: var(--muted); font-size: 11.5px; }
+.wr-btns { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.wr-date { height: 28px; font-size: 12px; }
+.wr-next { align-self: center; }
+.ag-note { margin: 2px 12px 6px; font-size: 12.5px; color: var(--muted); font-style: italic; }
