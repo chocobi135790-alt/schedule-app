@@ -581,7 +581,7 @@
     const ai = window.ScheduleAI && window.ScheduleAI.getMode ? window.ScheduleAI.getMode() : 'free';
     switch (key) {
       case 'theme': return sRow(key, '화면 밝기', '어두운 화면은 밤에 눈이 편해요', sSel('theme', [['system', '컴퓨터 따라'], ['light', '밝게'], ['dark', '어둡게']], st.theme));
-      case 'smallHour': return sRow(key, '오전·오후 없이 쓴 1~6시', `예: "3시 회의" → ${st.smallHour === 'am' ? '오전 3:00' : '오후 3:00 (15:00)'}`, sSel('smallHour', [['am', '오전'], ['pm', '오후']], st.smallHour));
+      case 'smallHour': return sRow(key, '오전·오후 없이 쓴 1~6시', `예: "3시" → ${st.smallHour === 'am' ? '오전 3:00' : '오후 3:00 (15:00)'} · 치과·회의처럼 낮에 하는 말이 있으면 오후, 기상·공항이면 오전으로 봐요`, sSel('smallHour', [['am', '오전'], ['pm', '오후']], st.smallHour));
       case 'notify': {
         const desc = '이 앱이 열려 있을 때 알려 줘요';
         if (ui.notifyAdding) {
@@ -966,7 +966,7 @@
   // 입력 문장 해석 (설정 반영)
   const parseText = (v, baseDate = ui.selectedDate, flipSmall = false) => {
     const pm = state.settings.smallHour !== 'am';
-    return P.parse(v, { baseDate, smallHourPm: flipSmall ? !pm : pm });
+    return P.parse(v, { baseDate, smallHourPm: pm, flipSmall });
   };
 
   /* ───────── 렌더링 ───────── */
@@ -2185,7 +2185,7 @@
       chips.push(`<span class="qp-chip"><b>시간</b>${r.start ? `${r.start}–${r.end}` : '종일'}</span>`);
       if (r.ambiguousHour && r.start) {
         const isPm = toMin(r.start) >= 12 * 60;
-        chips.push(`<button type="button" class="qp-flip" id="qp-flip" title="오전/오후 변경">${isPm ? '오후 ⇄ 오전' : '오전 ⇄ 오후'}</button>`);
+        chips.push(`<button type="button" class="qp-flip${r.hourGuessed ? ' guessed' : ''}" id="qp-flip" title="오전/오후 변경">${r.hourGuessed ? `${isPm ? '오후' : '오전'}로 봤어요 ⇄` : isPm ? '오후 ⇄ 오전' : '오전 ⇄ 오후'}</button>`);
       }
     }
     if (r.location) chips.push(`<span class="qp-chip"><b>장소</b>${esc(r.location)}</span>`);
@@ -2892,7 +2892,7 @@
         <section data-pane="write">
           <p class="hp-lead">위쪽 입력칸(<kbd>/</kbd>)에 말하듯 쓰고 Enter. 아래 말이 들어 있으면 알아서 나눠 넣어요.</p>
           <div class="hp-ex hp-rules">${RULES.map(([k, t]) => `<div class="hp-row"><span class="hp-k">${k}</span><span class="hp-t">${esc(t)}</span></div>`).join('')}</div>
-          <p class="muted-s">"3시"처럼 오전·오후 없이 쓴 1~6시는 지금 <b>${state.settings.smallHour === 'am' ? '오전' : '오후'}</b>으로 봐요. <button class="linklike" data-act="sh">변경</button></p>
+          <p class="muted-s">"3시"처럼 오전·오후 없이 쓴 1~6시는 말을 보고 정해요 (치과·회의 → 오후, 기상·공항 → 오전). 모르겠으면 <b>${state.settings.smallHour === 'am' ? '오전' : '오후'}</b>으로 봐요. <button class="linklike" data-act="sh">변경</button></p>
         </section>
         <section data-pane="drag">${DRAG.map(([i, a, b]) => `<div class="hp-drag"><span class="hp-ic">${i}</span><div><b>${a}</b><small>${b}</small></div></div>`).join('')}</section>
         <section data-pane="keys"><div class="hp-keys">${KEYS.map(([k, t]) => `<div><kbd>${k}</kbd><span>${t}</span></div>`).join('')}</div></section>

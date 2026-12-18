@@ -48,6 +48,18 @@
   // 숫자만 쓴 1~6시를 오후로 볼지 (parse의 smallHourPm 옵션, 기본 true)
   let smallPm = true;
 
+  // 1~6시를 오전·오후 없이 썼을 때 말을 보고 짐작 (모르면 null → 설정대로)
+  const PM_WORDS = ['치과', '병원', '진료', '한의원', '약국', '점심', '회의', '미팅', '약속', '수업', '강의', '상담', '면접', '학원', '과외', '레슨',
+    '카페', '커피', '만남', '모임', '발표', '워크숍', '세미나', '은행', '미용실', '네일', '쇼핑', '데이트', '영화', '산책', '픽업', '하원', '하교',
+    '간식', '낮잠', '통화', '보고', '출장', '방문', '외근', '납품', '배송', '택배', '결혼식', '돌잔치', '전시', '공연', '경기', '면회', '진찰', '검진'];
+  const AM_WORDS = ['기상', '일어나', '알람', '공항', '비행기', '탑승', '체크인', '첫차', '첫 차', '출근', '새벽', '해돋이', '일출', '수유'];
+  function guessSmall(text) {
+    const pm = PM_WORDS.some((w) => text.includes(w));
+    const am = AM_WORDS.some((w) => text.includes(w));
+    if (pm === am) return null; // 둘 다 없거나 둘 다 있으면 모름
+    return pm ? 'pm' : 'am';
+  }
+
   // 오전/오후 정보를 반영해 분 단위로 변환. 오전/오후가 없으면 1~6시는 smallPm에 따라 오후로 간주
   function hourMin(period, h, m, half, mm) {
     h = Number(h);
@@ -100,6 +112,10 @@
     const baseDate = opts.baseDate || ymd(today);
     const defaultMinutes = opts.defaultMinutes || 60;
     smallPm = opts.smallHourPm !== false;
+    // 말로 짐작 (opts.guessHour === false면 안 함), 오전⇄오후 칩을 누르면(flipSmall) 반대로
+    const hourGuess = opts.guessHour === false ? null : guessSmall(String(input || ''));
+    if (hourGuess) smallPm = hourGuess === 'pm';
+    if (opts.flipSmall) smallPm = !smallPm;
 
     // 따옴표 안의 말은 날짜·시간으로 읽지 않고 그대로 둠 (예: "3시 기상" 처럼 제목에 숫자를 남길 때)
     const quoted = [];
@@ -111,7 +127,7 @@
     const unquote = (str) => str.replace(/\u0001([\uE000-\uF8FF])\u0001/g, (m, c) => quoted[c.charCodeAt(0) - 0xE000]);
     const out = {
       type: null, title: '', date: null, start: null, end: null,
-      location: '', hasDate: false, hasTime: false, forcedType: false, repeat: null, endDate: null, spans: [], ambiguousHour: false,
+      location: '', hasDate: false, hasTime: false, forcedType: false, repeat: null, endDate: null, spans: [], ambiguousHour: false, hourGuessed: false,
     };
     let part = 'type';
     const K = opts.korean || (typeof self !== 'undefined' && self.Korean) || null;
@@ -381,6 +397,7 @@
 
     if (!out.type) out.type = out.hasTime || out.hasDate || out.repeat ? 'event' : 'task';
     if (out.type === 'event' && !out.date) out.date = baseDate;
+    out.hourGuessed = !!(out.ambiguousHour && hourGuess && !opts.flipSmall);
     return out;
   }
 

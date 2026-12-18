@@ -1219,7 +1219,7 @@
       <section class="mo-card" data-words="날짜 시간 3시 오전 오후 새벽 1~6시 한 주 일요일 월요일 공휴일 음력">
         <h3>🕒 날짜·시간</h3>
         <div class="s-list">
-          ${sRow('smallHour', '오전·오후 없이 쓴 1~6시', `예: "3시 회의" → ${st.smallHour === 'am' ? '오전 3:00' : '오후 3:00'}`, sSel('smallHour', [['am', '오전'], ['pm', '오후']], st.smallHour))}
+          ${sRow('smallHour', '오전·오후 없이 쓴 1~6시', `예: "3시" → ${st.smallHour === 'am' ? '오전 3:00' : '오후 3:00'} · 치과·회의 같은 말이 있으면 오후, 기상·공항이면 오전`, sSel('smallHour', [['am', '오전'], ['pm', '오후']], st.smallHour))}
           ${sRow('weekStart', '한 주는 무슨 요일부터', '주간 칸과 달력', sSel('weekStart', [[0, '일요일'], [1, '월요일']], st.weekStart))}
           ${sRow('showHolidays', '공휴일 보이기', '대체공휴일도 빨간 날로', sTog('showHolidays', st.showHolidays))}
           ${K.supportsLunar ? sRow('lunar', '음력 날짜', '', sSel('lunar', [['off', '안 보이기'], ['some', '1일·15일만'], ['all', '매일']], st.lunar)) : ''}
@@ -1938,7 +1938,7 @@ ${ask}
   const quickIn = $('#m-quick-in');
   const parseText = (v) => {
     const pm = state.settings.smallHour !== 'am';
-    const r = P.parse(v, { baseDate: ui.date, smallHourPm: ui.quickFlip ? !pm : pm });
+    const r = P.parse(v, { baseDate: ui.date, smallHourPm: pm, flipSmall: !!ui.quickFlip });
     if (ui.tab === 'tasks' && r.type !== 'task') { r.type = 'task'; if (!r.hasDate) r.date = null; }
     // 오늘·달력 화면에서는 "할일:"로 시작하지 않으면 + 버튼과 같이 보고 있는 날짜의 일정
     else if (ui.tab !== 'tasks' && r.type === 'task' && !r.forcedType) { r.type = 'event'; r.date = r.date || ui.date; }
@@ -1957,7 +1957,7 @@ ${ask}
       chips.push(`<span class="qpc">${r.start ? `${r.start}–${r.end}` : '하루 종일'}${r.start ? ign('time') : ''}</span>`);
       if (r.ambiguousHour && r.start) {
         const isPm = toMin(r.start) >= 12 * 60;
-        chips.push(`<button type="button" class="qp-flip" data-qflip>${isPm ? '오후 ⇄ 오전' : '오전 ⇄ 오후'}</button>`);
+        chips.push(`<button type="button" class="qp-flip${r.hourGuessed ? ' guessed' : ''}" data-qflip>${r.hourGuessed ? `${isPm ? '오후' : '오전'}로 봤어요 ⇄` : isPm ? '오후 ⇄ 오전' : '오전 ⇄ 오후'}</button>`);
       }
     }
     if (r.location) chips.push(`<span class="qpc">@${esc(r.location)}${ign('location')}</span>`);
