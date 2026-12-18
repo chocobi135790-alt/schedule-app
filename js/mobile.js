@@ -482,24 +482,13 @@
 
   /* ───────── 사용법 (쓰기 · 누르기·끌기 · AI) ───────── */
   function openHelpSheet(tab = 'write') {
-    // 쓰는 규칙 (앱이 지어낸 예시 문장 대신, PC와 같은 말)
-    const RULES = [
-      ['날짜', '오늘 · 내일 · 모레 · 다음 주 화요일 · 12월 25일 · 25일'],
-      ['시간', '오후 3시 · 3시 반 · 15:30 · 10시부터 2시간'],
-      ['장소', '@ 뒤에 쓰면 장소로 들어가요'],
-      ['하루 종일', '시간 없이 날짜만 쓰면 돼요'],
-      ['여러 날', '24일~26일처럼 ~로 이어 쓰기'],
-      ['반복', '매일 · 매주 월수금 · 매월 마지막 금요일 · 매년 음력 8월 15일'],
-      ['할 일', '앞에 "할일:"을 붙이거나 할 일 칸에 쓰기'],
-    ];
     const TOUCH = [['👆', '빈 시간 누르기', '그 시간에 새 일정'], ['✋', '일정 꾹 눌러 끌기', '다른 시간 · 위 주간 칸의 다른 날로'], ['⬆️', '끌어서 위 칸에 놓기', '시간만 빼기'],
       ['✕', '끌어서 아래 ✕에 놓기', '지우기 (더보기에서 되살리기)'], ['✨', '끌어서 ✨ 칸에 놓기', 'AI에게 이 일정 물어보기'], ['↔️', '주간 칸을 옆으로 밀기', '지난주 · 다음 주'],
       ['🏠', '아래 "오늘" 탭 한 번 더', '처음 화면으로 (오늘 · 지금 시각)']];
     const AI = [['＋ → ✨ AI에게', '부탁을 쓰면 고른 AI가 열려요 (무료)'], ['답 복사 → 붙여넣기', '"일정:" 줄을 찾아 골라 넣어요'], ['일정을 ✨에 놓기', '길·주차·준비물 같은 질문 버튼']];
     openSheet(`<h3 class="sh-title">사용법</h3>
       <div class="seg hp-seg"><button data-tab="write">✍️ 쓰기</button><button data-tab="touch">👆 누르기·끌기</button><button data-tab="ai">✨ AI</button></div>
-      <section data-pane="write"><p class="muted">위 칸에 말하듯 쓰고 추가. 아래 말이 들어 있으면 알아서 나눠 넣어요.</p>
-        ${RULES.map(([k, t]) => `<div class="hp-row"><span><small>${k}</small><b>${esc(t)}</b></span></div>`).join('')}</section>
+      <section data-pane="write"><p class="muted">위 칸에 말하듯 쓰고 추가.</p></section>
       <section data-pane="touch">${TOUCH.map(([i, a, b]) => `<div class="hp-row"><i class="hp-ic">${i}</i><span><b>${a}</b><small>${b}</small></span></div>`).join('')}</section>
       <section data-pane="ai">${AI.map(([a, b]) => `<div class="hp-row"><span><b>${a}</b><small>${b}</small></span></div>`).join('')}</section>
       <button class="btn wide" data-close>닫기</button>`, (m) => {

@@ -3244,16 +3244,6 @@
 
   /* ───────── 도움말: 쓰기 · 끌기 · 단축키 ───────── */
   function openHelp(tab = 'write') {
-    // 쓰는 규칙 (앱이 지어낸 예시 문장 대신)
-    const RULES = [
-      ['날짜', '오늘 · 내일 · 모레 · 다음 주 화요일 · 12월 25일 · 25일'],
-      ['시간', '오후 3시 · 3시 반 · 15:30 · 10시부터 2시간'],
-      ['장소', '@ 뒤에 쓰면 장소로 들어가요'],
-      ['하루 종일', '시간 없이 날짜만 쓰면 돼요'],
-      ['여러 날', '24일~26일처럼 ~로 이어 쓰기'],
-      ['반복', '매일 · 매주 월수금 · 매월 마지막 금요일 · 매년 음력 8월 15일'],
-      ['할 일', '앞에 "할일:"을 붙이거나 할 일 칸에 쓰기'],
-    ];
     const DRAG = [
       ['↕️', '일정을 위아래로 끌기', '시간 옮기기 (끝에 가면 저절로 스크롤)'],
       ['↔️', '일정을 시간표 왼쪽·오른쪽 끝에 잠깐 두기', '지난·다음 기간으로 넘어가기'],
@@ -3276,9 +3266,7 @@
       </div>
       <div class="hp-body">
         <section data-pane="write">
-          <p class="hp-lead">위쪽 입력칸(<kbd>/</kbd>)에 말하듯 쓰고 Enter. 아래 말이 들어 있으면 알아서 나눠 넣어요.</p>
-          <div class="hp-ex hp-rules">${RULES.map(([k, t]) => `<div class="hp-row"><span class="hp-k">${k}</span><span class="hp-t">${esc(t)}</span></div>`).join('')}</div>
-          <p class="muted-s">"3시"처럼 오전·오후 없이 쓴 1~6시는 말을 보고 정해요 (치과·회의 → 오후, 기상·공항 → 오전). 모르겠으면 <b>${state.settings.smallHour === 'am' ? '오전' : '오후'}</b>으로 봐요. <button class="linklike" data-act="sh">변경</button></p>
+          <p class="hp-lead">위쪽 입력칸(<kbd>/</kbd>)에 말하듯 쓰고 Enter.</p>
         </section>
         <section data-pane="drag">${DRAG.map(([i, a, b]) => `<div class="hp-drag"><span class="hp-ic">${i}</span><div><b>${a}</b><small>${b}</small></div></div>`).join('')}</section>
         <section data-pane="keys"><div class="hp-keys">${KEYS.map(([k, t]) => `<div><kbd>${k}</kbd><span>${t}</span></div>`).join('')}</div></section>
@@ -3291,7 +3279,6 @@
         $$('[data-pane]', m).forEach((p) => { p.hidden = p.dataset.pane !== k; });
       };
       for (const b of $$('.hp-tabs button', m)) b.onclick = () => show(b.dataset.tab);
-      $('[data-act="sh"]', m).onclick = () => { closeModal(); openSettings('date'); };
       $('[data-act="close"]', m).onclick = closeModal;
       show(tab);
     }, { focus: false });
