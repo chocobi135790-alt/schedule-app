@@ -28,10 +28,10 @@
   const MRANGE_KEY = 'schedule.mrange';
   // 설정 찾기에서 하나도 안 걸릴 때: PC에만 있는 것 / 아직 없는 것
   const MISSING_SETTINGS = [
-    ['알림 미리 알람', '일정 알림은 PC 설정 › 🔔 알림에 있어요 (폰은 브라우저라 알림이 잘 안 와요)'],
+    ['알림 미리 알람', '일정 알림은 PC 설정 › 알림에 있어요 (폰은 브라우저라 알림이 잘 안 와요)'],
     ['태그 분류 꼬리표 중요도 우선순위 카테고리', '내 분류(태그·중요도)는 PC 설정 › 🏷 내 분류에서 만들어요. 만든 분류는 폰에도 같이 보여요'],
     ['배치 패널 화면배치', '화면 배치는 PC에만 있어요 (폰은 한 줄 화면이에요)'],
-    ['ics 아웃룩 구글캘린더 가져오기', '다른 캘린더와 주고받기(.ics)는 PC 설정 › 💾 저장·같이 쓰기에 있어요'],
+    ['ics 아웃룩 구글캘린더 가져오기', '다른 캘린더와 주고받기(.ics)는 PC 설정 › 저장·같이 쓰기에 있어요'],
     ['글자 글씨 폰트 크게 확대', '글자 크기 설정은 아직 없어요. 두 손가락으로 벌리거나 폰 설정의 글자 크기를 써 주세요'],
     ['언어 영어 English 일본어', '지금은 한국어만 있어요'],
     ['시간대 타임존 해외 시차', '폰에 맞춰 둔 시간대를 그대로 써요 (따로 바꾸는 설정은 아직 없어요)'],
@@ -1178,12 +1178,12 @@
     const backupText = backupT ? `마지막 저장: ${Math.floor((Date.now() - backupT) / 86400000) ? `${Math.floor((Date.now() - backupT) / 86400000)}일 전` : '오늘'}` : '아직 한 번도 저장하지 않았어요';
     const step = ui.syncStep || 1;
     main.innerHTML = `
-      <div class="mo-search"><input type="search" name="find" placeholder="🔍 설정 찾기 (예: 음력, 백업, 다크)" value="${esc(ui.findSet || '')}"><p class="mo-nohit" hidden></p></div>
+      <div class="mo-search"><input type="search" name="find" placeholder="설정 찾기 (예: 음력, 백업, 다크)" value="${esc(ui.findSet || '')}"><p class="mo-nohit" hidden></p></div>
       <section class="mo-card" data-words="사용법 도움말 쓰는 법 끄는 법">
-        ${sRow('help', '❓ 사용법', '쓰는 법 · 꾹 눌러 끄는 법 · AI', '<button class="btn sm" data-act="help">열기</button>')}
+        ${sRow('help', '<svg class="ic ic-p ic-duo" style="--p:#4c6ef5" aria-hidden="true"><use href="#i-help"/></svg>사용법', '쓰는 법 · 꾹 눌러 끄는 법 · AI', '<button class="btn sm" data-act="help">열기</button>')}
       </section>
       <section class="mo-card" data-words="AI 인공지능 ChatGPT Gemini Claude 키 무료">
-        <h3>✨ AI 도우미</h3>
+        <h3><svg class="ic ic-p ic-duo" style="--p:#7950f2" aria-hidden="true"><use href="#i-ai"/></svg>AI 도우미</h3>
         <p class="muted">자주 쓰는 AI를 골라 두세요. <b>+ → AI에게</b>로 부탁하면 고른 AI가 열리고, 답을 붙여넣으면 일정으로 들어가요. 일정을 꾹 눌러 <b>✨ 칸</b>에 놓아도 돼요. 가입·키 없이 무료예요.</p>
         <div class="ai-tiles">${aiTiles(cur)}</div>
         <details class="adv" ${ai.key ? 'open' : ''}><summary>Claude API 키로 바로 연결 (고급)</summary>
@@ -1194,7 +1194,7 @@
         </details>
       </section>
       <section class="mo-card look" data-words="화면 꾸미기 테마 다크 어둡게 밝기 색 색깔 배경 사진 앱 이름 기간 하루 3일 평일 주말 주말빼기 빨간 줄 현재 시각">
-        <h3>🎨 화면·꾸미기</h3>
+        <h3><svg class="ic ic-p ic-duo" style="--p:#e64980" aria-hidden="true"><use href="#i-palette"/></svg>화면·꾸미기</h3>
         <div class="look-presets">${LOOKS.map(([k, n, c, b]) => `<button type="button" class="lp ${look.preset === k && !look.accent ? 'on' : ''}" data-look="${k}" style="--c:${c};--b:${b || '#f4f5f7'}"><i></i><span>${n}</span></button>`).join('')}
           <label class="lp lp-any ${look.accent ? 'on' : ''}" style="--c:${look.accent || '#4c6ef5'};--b:#f4f5f7"><i></i><span>직접</span><input type="color" name="accent" value="${look.accent || '#4c6ef5'}"></label></div>
         <div class="drop-file" data-drop role="button" tabindex="0">
@@ -1218,7 +1218,7 @@
         </div>
       </section>
       <section class="mo-card" data-words="날짜 시간 3시 오전 오후 새벽 1~6시 한 주 일요일 월요일 공휴일 음력">
-        <h3>🕒 날짜·시간</h3>
+        <h3><svg class="ic ic-p ic-duo" style="--p:#4c6ef5" aria-hidden="true"><use href="#i-clock"/></svg>날짜·시간</h3>
         <div class="s-list">
           ${sRow('smallHour', '오전·오후 없이 쓴 1~6시', `예: "3시" → ${st.smallHour === 'am' ? '오전 3:00' : '오후 3:00'} · 치과·회의 같은 말이 있으면 오후, 기상·공항이면 오전`, sSel('smallHour', [['am', '오전'], ['pm', '오후']], st.smallHour))}
           ${sRow('weekStart', '한 주는 무슨 요일부터', '주간 칸과 달력', sSel('weekStart', [[0, '일요일'], [1, '월요일']], st.weekStart))}
@@ -1227,13 +1227,13 @@
         </div>
       </section>
       <section class="mo-card" data-words="초기화 처음 기본값 되돌리기 리셋 설정 지우기">
-        ${sRow('resetAll', '⚙️ 전체 설정 초기화', '설정만 처음 상태로 돌려요. 일정·할 일·분류·루틴은 그대로예요', '<button class="btn sm" data-act="reset-all">초기화</button>')}
+        ${sRow('resetAll', '<svg class="ic ic-p ic-duo" style="--p:#868e96" aria-hidden="true"><use href="#i-gear"/></svg>전체 설정 초기화', '설정만 처음 상태로 돌려요. 일정·할 일·분류·루틴은 그대로예요', '<button class="btn sm" data-act="reset-all">초기화</button>')}
       </section>
       <section class="mo-card" data-words="하루 루틴 템플릿 반복 저장 넣기">
-        ${sRow('routines', '🗓 하루 루틴', `자주 반복하는 하루를 한 번에 넣어요 · ${(state.templates || []).length}개`, '<button class="btn sm" data-act="routines">열기</button>')}
+        ${sRow('routines', '<svg class="ic ic-p ic-duo" style="--p:#228be6" aria-hidden="true"><use href="#i-repeat"/></svg>하루 루틴', `자주 반복하는 하루를 한 번에 넣어요 · ${(state.templates || []).length}개`, '<button class="btn sm" data-act="routines">열기</button>')}
       </section>
       <section class="mo-card" data-words="저장 백업 파일 불러오기 동기화 같이 PC 컴퓨터 GitHub 토큰 열쇠 휴지통 되살리기 지운 삭제 지우기 내보내기 옮기기">
-        <h3>💾 저장·같이 쓰기</h3>
+        <h3><svg class="ic ic-p ic-duo" style="--p:#37b24d" aria-hidden="true"><use href="#i-save"/></svg>저장·같이 쓰기</h3>
         <div class="d-card"><span class="d-ic">💾</span><div class="d-main"><b>내 일정 파일로 저장해 두기</b>
           <p class="muted">폰을 바꾸거나 브라우저 기록을 지워도 이 파일로 되살려요.</p>
           <p class="${backupOld ? 'warn' : 'muted'}">${backupText}${backupT && backupOld ? ' — 오래됐어요' : ''}</p>

@@ -1348,3 +1348,11 @@ body.drag-event:not(.tl-moving) .allday-wrap.empty { display: block; }
 .rt-list i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
 .rt-empty { display: grid; justify-items: start; gap: 10px; padding: 18px; border: 1px dashed var(--line); border-radius: 12px; }
 .rt-empty p { margin: 0; color: var(--muted); font-size: 13px; }
+
+/* 9B: 이모지 대신 새 아이콘 (설정 제목·찾은 설정·미리보기 창) — 다듬기는 재미나이 */
+.set-head h2 { display: flex; align-items: center; gap: 8px; }
+.set-head h2 svg.ic { width: 24px; height: 24px; }
+.s-hit { display: flex; align-items: center; gap: 8px; }
+.s-hit svg.ic { width: 17px; height: 17px; }
+.peek-pop .row { display: flex; align-items: center; gap: 6px; }
+.peek-pop .row svg.ic { width: 15px; height: 15px; }

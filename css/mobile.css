@@ -816,3 +816,8 @@ svg.ic {
 .rt-list { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 8px 0 0; font-size: 12px; color: var(--muted); }
 .rt-list span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .rt-list i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
+
+/* 9B: 더보기 카드 제목 이모지 → 새 아이콘 */
+.mo-card h3 { display: flex; align-items: center; gap: 8px; }
+.mo-card h3 svg.ic, .s-txt b svg.ic { width: 20px; height: 20px; }
+.s-txt b:has(svg.ic) { display: flex; align-items: center; gap: 8px; }

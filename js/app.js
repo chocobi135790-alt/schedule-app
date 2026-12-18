@@ -32,6 +32,8 @@
   };
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // 새 아이콘 (index.html #app-icons): 이름, 색
+  const icSvg = (name, color) => `<svg class="ic ic-p ic-duo" style="--p:${color}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const todayStr = () => ymd(new Date());
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -515,6 +517,8 @@
     ['ai', '✨', 'AI', 'AI 도우미를 어떻게 쓸지 정해요'],
   ];
   const SETTINGS_ALIAS = { display: 'date', templates: 'routines' };
+  // 설정 화면 아이콘: 왼쪽 목록과 같은 모양·색 (index.html #app-icons)
+  const PAGE_IC = { fav: ['star', '#e69500'], screen: ['palette', '#e64980'], date: ['clock', '#4c6ef5'], notify: ['bell', '#fa5252'], props: ['tag', '#12b886'], routines: ['repeat', '#228be6'], data: ['save', '#37b24d'], ai: ['ai', '#7950f2'] };
   const PAGE_ROWS = {
     fav: ['theme', 'smallHour', 'notify', 'startRange', 'aiMode', 'resetAll'],
     screen: ['theme', 'rangeBtns', 'startRange', 'layout', 'dayStartHour', 'nowLine'],
@@ -769,7 +773,7 @@
     openModal(`
       <div class="set-wrap">
         <nav class="set-nav">
-          <input type="search" class="set-search" placeholder="🔍 설정 찾기" aria-label="설정 찾기">
+          <input type="search" class="set-search" placeholder="설정 찾기" aria-label="설정 찾기">
           ${SETTINGS_PAGES.map(([k, ic, name]) => `<button data-page="${k}"><span class="ic">${ic}</span>${name}</button>`).join('')}
         </nav>
         <div class="set-main">
@@ -783,7 +787,7 @@
       const show = (k, flashRow) => {
         const page = SETTINGS_PAGES.find((p) => p[0] === k);
         $$('.set-nav [data-page]', m).forEach((b) => b.classList.toggle('on', b.dataset.page === k));
-        $('.set-head h2', m).textContent = `${page[1]} ${page[2]}`;
+        $('.set-head h2', m).innerHTML = `${icSvg(...PAGE_IC[k])}${esc(page[2])}`;
         $('.set-head p', m).textContent = page[3];
         SETTINGS_RENDER[k](body);
         if (flashRow) {
@@ -797,20 +801,20 @@
         const q = e.target.value.trim().replace(/\s+/g, '');
         if (!q) { show($('.set-nav .on', m) ? $('.set-nav .on', m).dataset.page : 'fav'); return; }
         const hits = [];
-        if (ROW_META.resetAll.join(' ').replace(/\s+/g, '').includes(q)) hits.push(['fav', 'resetAll', '⭐ 자주 쓰는 것 › 전체 설정 초기화']);
+        if (ROW_META.resetAll.join(' ').replace(/\s+/g, '').includes(q)) hits.push(['fav', 'resetAll', '자주 쓰는 것 › 전체 설정 초기화']);
         for (const [k, ic, name] of SETTINGS_PAGES) {
           if (k === 'fav') continue;
           for (const r of PAGE_ROWS[k] || []) {
             const [label, words] = ROW_META[r];
-            if ((label + words).replace(/\s+/g, '').includes(q)) hits.push([k, r, `${ic} ${name} › ${label}`]);
+            if ((label + words).replace(/\s+/g, '').includes(q)) hits.push([k, r, `${name} › ${label}`]);
           }
-          if ((name + (PAGE_WORDS[k] || '')).replace(/\s+/g, '').includes(q)) hits.push([k, '', `${ic} ${name}`]);
+          if ((name + (PAGE_WORDS[k] || '')).replace(/\s+/g, '').includes(q)) hits.push([k, '', name]);
         }
         $$('.set-nav [data-page]', m).forEach((b) => b.classList.remove('on'));
-        $('.set-head h2', m).textContent = '🔍 찾은 설정';
+        $('.set-head h2', m).innerHTML = `${icSvg('search', '#737b88')}찾은 설정`;
         const miss = hits.length ? null : missingSetting(q);
         $('.set-head p', m).textContent = hits.length ? '누르면 그 설정으로 가요' : miss || '맞는 설정이 없어요. 다른 말로 찾아보세요 (예: 다크, 백업, 음력)';
-        body.innerHTML = `<div class="s-list">${hits.map(([k, r, l]) => `<button class="s-hit" data-k="${k}" data-r="${r}">${esc(l)}</button>`).join('')}</div>`;
+        body.innerHTML = `<div class="s-list">${hits.map(([k, r, l]) => `<button class="s-hit" data-k="${k}" data-r="${r}">${icSvg(...PAGE_IC[k])}${esc(l)}</button>`).join('')}</div>`;
         for (const b of $$('.s-hit', body)) b.onclick = () => { $('.set-search', m).value = ''; show(b.dataset.k, b.dataset.r); };
       };
       $('[data-act="close"]', m).onclick = closeModal;
@@ -2083,8 +2087,8 @@
         <button type="button" class="peek-close" aria-label="닫기">×</button>
       </div>
       <div class="peek-meta">
-        <div class="row">🕒 ${esc(when)}</div>
-        ${ev.location ? `<div class="row">📍 ${esc(ev.location)}</div>` : ''}
+        <div class="row">${icSvg('clock', '#4c6ef5')}${esc(when)}</div>
+        ${ev.location ? `<div class="row">${icSvg('pin', '#fa5252')}${esc(ev.location)}</div>` : ''}
         ${ev.repeat ? `<div class="row">↻ ${esc(K.repeatLabel(ev.repeat, ev.seriesDate || ev.date))}</div>` : ''}
       </div>
       ${ev.memo ? `<div class="peek-notes">${esc(ev.memo)}</div>` : ''}
