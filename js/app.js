@@ -2436,7 +2436,7 @@
           <span class="rep-hint muted-s"></span>
         </div>
       </div>
-      <label class="field"><span>장소</span><input type="text" name="location" value="${esc(d.location)}" placeholder="선택"></label>
+      <label class="field"><span>장소</span><input type="text" name="location" value="${esc(d.location)}" placeholder="어디서? (예: 강남역)"></label>
       <div class="quick-links"><span>바로 찾아보기</span>
         <button type="button" data-link="naver-map">네이버 지도</button>
         <button type="button" data-link="kakao-map">카카오맵</button>
@@ -2446,7 +2446,7 @@
       </div>
       <div class="field"><span>색</span>${colorPicker(color)}</div>
       ${propFields(d)}
-      <label class="field"><span>메모</span><textarea name="memo" placeholder="선택">${esc(d.memo)}</textarea></label>
+      <label class="field"><span>메모</span><textarea name="memo" placeholder="준비물, 링크 등">${esc(d.memo)}</textarea></label>
       <div class="modal-actions">
         ${isNew ? '' : '<button type="button" class="btn danger" data-act="delete">삭제</button>'}
         <span class="spacer"></span>
@@ -2573,7 +2573,7 @@
         <input type="text" class="sub-add" placeholder="세부 항목 추가 후 Enter" aria-label="세부 항목 추가">
       </div>
       ${propFields(d)}
-      <label class="field"><span>메모</span><textarea name="memo">${esc(d.memo)}</textarea></label>
+      <label class="field"><span>메모</span><textarea name="memo" placeholder="준비물, 링크 등">${esc(d.memo)}</textarea></label>
       <div class="modal-actions">
         ${isNew ? '' : '<button type="button" class="btn danger" data-act="delete">삭제</button>'}
         ${isNew ? '' : '<button type="button" class="btn" data-act="toevent">일정으로 변경</button>'}

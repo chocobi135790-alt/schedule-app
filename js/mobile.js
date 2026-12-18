@@ -1771,7 +1771,7 @@ ${ask}
       <div class="color-box"><span class="lbl">색</span><div class="colors"></div></div>
       <details class="adv more-f" ${ev.repeat || ev.memo ? 'open' : ''}><summary>반복 · 메모${ev.repeat ? ` <span class="pill">↻ ${esc(K.repeatLabel(ev.repeat, ev.seriesDate || ev.date || ui.date))}</span>` : ''}</summary>
         <label>반복 <select name="repeat">${repeatOptions(ev.repeat, ev.seriesDate || ev.date || ui.date)}</select></label>
-        <label>메모 <textarea name="memo" rows="3">${esc(ev.memo || '')}</textarea></label>
+        <label>메모 <textarea name="memo" rows="3" placeholder="준비물, 링크 등">${esc(ev.memo || '')}</textarea></label>
       </details>
       <div class="sheet-actions">
         ${isNew ? '' : '<button class="btn danger" data-act="del">삭제</button>'}
@@ -1892,7 +1892,7 @@ ${ask}
         <label>반복 <select name="repeat">${repeatOptions(t.repeat, t.date || todayStr()).split('<option value="lunar"')[0]}</select></label></div>
       <div class="subs-box"><div class="subs-head">세부 항목</div><div class="subs"></div>
         <input name="newsub" placeholder="+ 세부 항목 추가 (입력 후 완료)" enterkeyhint="done"></div>
-      <label>메모 <textarea name="memo" rows="3">${esc(t.memo || '')}</textarea></label>
+      <label>메모 <textarea name="memo" rows="3" placeholder="준비물, 링크 등">${esc(t.memo || '')}</textarea></label>
       <div class="sheet-actions">
         ${isNew ? '' : '<button class="btn danger" data-act="del">삭제</button>'}
         <span class="sp"></span>
