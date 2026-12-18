@@ -1356,3 +1356,33 @@ body.drag-event:not(.tl-moving) .allday-wrap.empty { display: block; }
 .s-hit svg.ic { width: 17px; height: 17px; }
 .peek-pop .row { display: flex; align-items: center; gap: 6px; }
 .peek-pop .row svg.ic { width: 15px; height: 15px; }
+
+/* 시안 ② 할 일을 빈 시간에 넣기 — 기능용 기본 모양 (다듬기는 재미나이) */
+.fill-btn { white-space: nowrap; color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.task .tmin { font-size: 11px; color: var(--muted); background: var(--line-soft); padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
+.tl-fillbar {
+  display: flex; align-items: center; gap: 8px; margin: 6px 10px; padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: 12px;
+  background: var(--accent-weak);
+}
+.tl-fillbar .fb-txt { flex: 1; min-width: 0; }
+.tl-fillbar b { display: block; font-size: 13px; }
+.tl-fillbar small { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.tl-prop {
+  position: absolute; left: 4px; right: 4px; z-index: 3; overflow: hidden; cursor: pointer;
+  border: 1.5px dashed var(--accent); border-radius: 8px; padding: 4px 8px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+}
+.tl-prop .t { font-size: 12.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 96px; }
+.tl-prop .m { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-prop .tp-btns { position: absolute; top: 4px; right: 6px; display: flex; gap: 4px; }
+.tl-prop .tp-btns .btn { height: 22px; padding: 0 8px; font-size: 11.5px; }
+.tl-fillbar { flex-wrap: wrap; }
+.tl-fillbar .fb-txt { flex: 1 1 200px; }
+/* 좁은 칸: 버튼을 아랫줄로, 시간 줄은 숨김 (마우스 올리면 보임) */
+.tl-prop { container-type: inline-size; }
+@container (max-width: 250px) {
+  .tl-prop .t { padding-right: 0; }
+  .tl-prop .m { display: none; }
+  .tl-prop .tp-btns { position: static; margin-top: 3px; }
+}

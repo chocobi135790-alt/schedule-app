@@ -821,3 +821,16 @@ svg.ic {
 .mo-card h3 { display: flex; align-items: center; gap: 8px; }
 .mo-card h3 svg.ic, .s-txt b svg.ic { width: 20px; height: 20px; }
 .s-txt b:has(svg.ic) { display: flex; align-items: center; gap: 8px; }
+
+/* 시안 ② 할 일을 빈 시간에 넣기 — 기능용 기본 모양 (다듬기는 재미나이) */
+.tk-fill { display: block; width: calc(100% - 24px); margin: 10px 12px 0; min-height: 44px; border-radius: 12px; border: 1px dashed color-mix(in srgb, var(--accent) 50%, var(--line)); background: var(--accent-weak); color: var(--accent); font-weight: 700; font-size: 14px; }
+.m-fillbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 12px 4px; padding: 10px 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); background: var(--accent-weak); }
+.m-fillbar > div { flex: 1 1 200px; }
+.m-fillbar b { display: block; font-size: 14px; }
+.m-fillbar small { display: block; font-size: 12px; color: var(--muted); }
+.m-fillbar .mf-btns { display: flex; gap: 6px; }
+.m-fillbar .btn, .m-prop .btn { min-height: 36px; padding: 0 12px; font-size: 13px; }
+.m-prop { position: absolute; left: 4px; right: 4px; z-index: 3; overflow: hidden; border: 1.5px dashed var(--accent); border-radius: 10px; padding: 5px 8px; background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
+.m-prop b { display: block; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 120px; }
+.m-prop small { display: block; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 120px; }
+.m-prop .mp-btns { position: absolute; top: 5px; right: 6px; display: flex; gap: 4px; }

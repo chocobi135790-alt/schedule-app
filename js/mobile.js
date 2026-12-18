@@ -218,6 +218,7 @@
     month: todayStr().slice(0, 7),
     taskFilter: 'open',
     scrolledFor: null,
+    fill: null, // 빈 시간에 넣기 제안 (넣기 전엔 저장 안 함)
   };
   const main = $('#m-main');
 
@@ -614,6 +615,88 @@
     }).join('');
   }
 
+  /* ───────── 할 일을 빈 시간에 넣기 (PC와 같은 규칙: 마감 가까운 것부터, 8~22시, 넣기 눌러야 일정) ───────── */
+  const TASK_MINS = [[15, '15분'], [30, '30분'], [60, '1시간'], [90, '1시간 30분'], [120, '2시간'], [180, '3시간'], [240, '4시간']];
+  const taskMins = (t) => (t && t.mins > 0 ? t.mins : 60);
+  const minsText = (m) => `${Math.floor(m / 60) ? `${Math.floor(m / 60)}시간` : ''}${m % 60 ? ` ${m % 60}분` : ''}`.trim();
+  function fillSlots(ds, extra) {
+    let cur = 8 * 60;
+    const END = 22 * 60;
+    if (ds === todayStr()) { const n = new Date(); cur = Math.max(cur, Math.ceil((n.getHours() * 60 + n.getMinutes()) / 15) * 15); }
+    const busy = eventsOn(ds).filter((e) => e.start)
+      .map((e) => (isMulti(e)
+        ? [ds === e.date ? toMin(e.start) : 0, ds === e.endDate ? toMin(e.end || '23:59') : 24 * 60]
+        : [toMin(e.start), Math.max(toMin(e.end) || 0, toMin(e.start) + 15)]))
+      .concat(extra).sort((a, b) => a[0] - b[0]);
+    const out = [];
+    for (const [a, b] of busy) {
+      if (a > cur) out.push([cur, Math.min(a, END)]);
+      cur = Math.max(cur, b);
+      if (cur >= END) break;
+    }
+    if (cur < END) out.push([cur, END]);
+    return out.filter(([a, b]) => b - a >= 15);
+  }
+  function planFill(ds, skip = []) {
+    const key = (t) => t.date || '9999-99-99';
+    const cands = state.tasks.filter((t) => !t.done && !t.repeat && !skip.includes(t.id)).sort((a, b) => key(a).localeCompare(key(b)));
+    const items = [], taken = [];
+    for (const t of cands) {
+      if (items.length >= 5) break;
+      const len = taskMins(t);
+      const slot = fillSlots(ds, taken).find(([a, b]) => b - a >= len);
+      if (!slot) continue;
+      taken.push([slot[0], slot[0] + len]);
+      const why = !t.date ? '날짜 없음' : t.date < todayStr() ? '날짜 지남' : t.date === ds ? '이날까지' : `${+t.date.slice(5, 7)}월 ${+t.date.slice(8)}일까지`;
+      items.push({ id: t.id, start: toHM(slot[0]), end: toHM(slot[0] + len), why });
+    }
+    return items;
+  }
+  function startFill() {
+    const ds = ui.date < todayStr() ? todayStr() : ui.date;
+    if (!state.tasks.some((t) => !t.done && !t.repeat)) { toast('넣을 할 일이 없어요'); return; }
+    const items = planFill(ds);
+    if (!items.length) { toast(`${whenText(ds)}에는 할 일을 넣을 빈 시간이 없어요`); return; }
+    ui.fill = { date: ds, items, skip: [] };
+    setDate(ds);
+    if (curRange().days !== 1) ui.range = 'd1'; // 하루 보기로 (저장은 안 함)
+    ui.tab = 'day';
+    render();
+    const p = $('.m-prop', main);
+    if (p) main.scrollTop = $('.d-grid', main).offsetTop + p.offsetTop - $('.d-head', main).offsetHeight - 40;
+  }
+  function acceptFill(ids) {
+    const f = ui.fill;
+    if (!f) return;
+    const pick = f.items.filter((x) => ids.includes(x.id));
+    f.items = f.items.filter((x) => !ids.includes(x.id));
+    if (!f.items.length) ui.fill = null;
+    mutate(pick.length > 1 ? `할 일 ${pick.length}개를 빈 시간에 넣었어요` : `"${(findTask(state, pick[0].id) || {}).title || '할 일'}" → ${pick[0].start}`, (st) => {
+      for (const it of pick) {
+        const t = findTask(st, it.id);
+        if (!t) continue;
+        st.events.push({ id: uid(), title: t.title, date: f.date, start: it.start, end: it.end, location: '', color: COLORS[1], memo: t.memo || '', props: t.props || {} });
+        st.tasks = st.tasks.filter((x) => x.id !== it.id);
+      }
+    }, { noTrash: true });
+  }
+  function fillHtml(ds) {
+    const f = ui.fill;
+    if (!f || f.date !== ds) return { bar: '', blocks: '' };
+    const blocks = f.items.map((it) => {
+      const t = findTask(state, it.id);
+      if (!t) return '';
+      const s = toMin(it.start), e = toMin(it.end);
+      return `<div class="m-prop" data-fill="${it.id}" style="top:${s / 60 * HOUR}px;height:${Math.max((e - s) / 60 * HOUR, 30) - 2}px">
+        <b>✨ ${esc(t.title)}</b><small>${it.start}–${it.end} · ${esc(it.why)}</small>
+        <span class="mp-btns"><button class="btn primary" data-fill-ok="${it.id}">넣기</button><button class="btn" data-fill-no="${it.id}">빼기</button></span>
+      </div>`;
+    }).join('');
+    const bar = `<div class="m-fillbar"><div><b>✨ 할 일 ${f.items.length}개를 빈 시간에 넣어 봤어요</b><small>넣기 전엔 아무것도 안 바뀌어요</small></div>
+      <span class="mf-btns"><button class="btn primary" data-fill-all>모두 넣기</button><button class="btn" data-fill-cancel>취소</button></span></div>`;
+    return { bar, blocks };
+  }
+
   function renderDay() {
     const ds = ui.date;
     const cur = curRange();
@@ -675,9 +758,12 @@
     for (let hh = 0; hh < 24; hh++) hours += `<div class="d-hour" style="top:${hh * HOUR}px"><span>${hh === 0 ? '' : `${pad(hh)}:00`}</span></div>`;
     const now = new Date();
     const nowLineFor = (d) => (d === today && state.settings.nowLine ? `<div class="d-now" style="top:${(now.getHours() * 60 + now.getMinutes()) / 60 * HOUR}px"></div>` : '');
+    if (ui.fill && (multi || ui.fill.date !== ds)) ui.fill = null;
+    const fh = fillHtml(ds);
+    if (fh.blocks) gapsHtml = '';
     const colsHtml = multi
       ? per.map((p) => `<div class="d-col ${p.d === today ? 'today' : ''}" data-date="${p.d}">${colBlocks(p)}${nowLineFor(p.d)}</div>`).join('')
-      : `${gapsHtml}${colBlocks(per[0])}${nowLineFor(ds)}`;
+      : `${gapsHtml}${colBlocks(per[0])}${fh.blocks}${nowLineFor(ds)}`;
     const btns = rangeButtons();
     const rangeBar = `<div class="d-range">${btns.map((r) => `<button data-range="${r.id}" class="${cur.id === r.id ? 'on' : ''}">${esc(r.name)}</button>`).join('')}<button class="rng-add" data-act="ranges" aria-label="기간 고르기·만들기">＋</button><span class="d-rsp"></span>${totalLbl ? `<span class="m-total">${totalLbl}</span>` : ''}${hol ? `<span class="hol">${esc(hol)}</span>` : ''}${lunar ? `<span class="lunar">음력 ${lunar}</span>` : ''}${tcount ? `<button class="task-chip" data-goto-tasks>☑ 할 일 ${tcount}</button>` : ''}</div>`;
     const dheads = multi ? `<div class="d-dheads" style="--n:${dates.length}">${dates.map((d) => {
@@ -693,6 +779,7 @@
           <button class="ws-nav" data-week="7" aria-label="다음 주">›</button>
         </div>
         ${rangeBar}
+        ${fh.bar}
         ${allday.length ? `<div class="d-allday">${allday.map(({ e, d }) => `<button class="ad-chip" data-id="${e.id}" data-date="${d}" style="--c:${e.color || COLORS[0]}">${multi ? `<em>${parseYmd(d).getDate()}일</em> ` : ''}${isMulti(e) && e.date < d ? '← ' : ''}${esc(e.title)}${isMulti(e) && e.endDate > d ? ' →' : ''}</button>`).join('')}</div>` : ''}
         ${hint ? '<div class="coach">👆 일정을 <b>꾹 눌러 끌면</b> 시간을 옮겨요. 위 칸에 놓으면 시간만 빠지고, ✕에 놓으면 삭제돼요 <button data-coach-ok>알겠어요</button></div>' : ''}
         ${!evsAll.length ? `<p class="d-empty">위 칸에 날짜·시간을 말하듯 쓰면 바로 들어가요. 아래 빈 시간을 눌러도 돼요${!state.events.length && !state.tasks.length ? '<br><button class="link" data-goto-more>PC 일정 가져오기 ›</button>' : ''}</p>` : ''}
@@ -708,6 +795,17 @@
       main.scrollTop = $('.d-grid', main).offsetTop + startH * HOUR - $('.d-head', main).offsetHeight - 4;
     }
 
+    for (const b of $$('[data-fill-ok]', main)) b.onclick = (e) => { e.stopPropagation(); acceptFill([b.dataset.fillOk]); };
+    for (const b of $$('[data-fill-no]', main)) b.onclick = (e) => {
+      e.stopPropagation();
+      const f = ui.fill; f.items = f.items.filter((x) => x.id !== b.dataset.fillNo); f.skip.push(b.dataset.fillNo);
+      if (!f.items.length) ui.fill = null;
+      render();
+    };
+    const fa = $('[data-fill-all]', main);
+    if (fa) fa.onclick = () => acceptFill(ui.fill.items.map((x) => x.id));
+    const fc = $('[data-fill-cancel]', main);
+    if (fc) fc.onclick = () => { ui.fill = null; render(); };
     const gt = $('[data-goto-tasks]', main);
     if (gt) gt.onclick = () => { ui.tab = 'tasks'; localStorage.setItem(TAB_KEY, 'tasks'); render(); };
     const co = $('[data-coach-ok]', main);
@@ -1066,7 +1164,7 @@
           <div class="tk-body">
             <button class="tk-date ${dateCls}" data-date-of="${t.id}" aria-label="날짜 변경">📅 ${t.date ? esc(whenText(t.date)) : '날짜 정하기'}</button>
             <div class="tk-title">${esc(t.title)}</div>
-            <div class="tk-meta">${t.repeat ? `<span>↻ ${esc(K.repeatLabel(t.repeat, t.date || today))}</span>` : ''}${subs.length ? `<span>☰ ${sd}/${subs.length}</span>` : ''}${t.memo ? '<span>메모</span>' : ''}</div>
+            <div class="tk-meta">${t.repeat ? `<span>↻ ${esc(K.repeatLabel(t.repeat, t.date || today))}</span>` : ''}${subs.length ? `<span>☰ ${sd}/${subs.length}</span>` : ''}${t.mins && !t.done ? `<span>⏱ ${minsText(t.mins)}</span>` : ''}${t.memo ? '<span>메모</span>' : ''}</div>
           </div>
         </div>
       </div>`;
@@ -1079,8 +1177,11 @@
     }
     main.innerHTML = `
       <div class="seg">${filters.map(([k, l]) => `<button data-f="${k}" class="${ui.taskFilter === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      ${state.tasks.some((t) => !t.done && !t.repeat) ? `<button class="tk-fill" data-act="fill">✨ ${esc(whenText(ui.date < today ? today : ui.date))} 빈 시간에 넣어 보기</button>` : ''}
       <div class="tk-list">${body || '<p class="d-empty">할 일이 없습니다. 위 입력칸에 써서 추가하세요.</p>'}</div>`;
     for (const b of $$('[data-f]', main)) b.onclick = () => { ui.taskFilter = b.dataset.f; render(); };
+    const fb = $('[data-act="fill"]', main);
+    if (fb) fb.onclick = startFill;
     for (const r of $$('.tk', main)) {
       $('.chk', r).onclick = () => { const t = findTask(state, r.dataset.id); if (t) toggleTask(t.id, !t.done); };
       $('.tk-body', r).onclick = (e) => {
@@ -1891,6 +1992,7 @@ ${ask}
       <input class="big" name="title" placeholder="할 일" value="${esc(t.title || '')}">
       <div class="f-row"><label>날짜 <input type="date" name="date" value="${t.date || ''}"></label>
         <label>반복 <select name="repeat">${repeatOptions(t.repeat, t.date || todayStr()).split('<option value="lunar"')[0]}</select></label></div>
+      <label>걸리는 시간 <small class="muted">빈 시간에 넣을 때</small> <select name="mins">${TASK_MINS.map(([v, l]) => `<option value="${v}" ${v === taskMins(t) ? 'selected' : ''}>${l}${v === 60 ? ' (기본)' : ''}</option>`).join('')}</select></label>
       <div class="subs-box"><div class="subs-head">세부 항목</div><div class="subs"></div>
         <input name="newsub" placeholder="+ 세부 항목 추가 (입력 후 완료)" enterkeyhint="done"></div>
       <label>메모 <textarea name="memo" rows="3" placeholder="준비물, 링크 등">${esc(t.memo || '')}</textarea></label>
@@ -1933,7 +2035,7 @@ ${ask}
         let date = f('date').value || null;
         const key = f('repeat').value;
         if (key !== 'none' && !date) date = todayStr();
-        const changes = { title, date, memo: f('memo').value, subs: subs.filter((x) => x.title.trim()), repeat: key === rkey && key !== 'none' ? t.repeat : repeatFrom(key, date || todayStr(), t.repeat || null) };
+        const changes = { title, date, mins: +f('mins').value === 60 ? undefined : +f('mins').value, memo: f('memo').value, subs: subs.filter((x) => x.title.trim()), repeat: key === rkey && key !== 'none' ? t.repeat : repeatFrom(key, date || todayStr(), t.repeat || null) };
         closeSheet();
         if (isNew) mutate(`할 일 "${title}" 추가`, (s) => s.tasks.push(Object.assign({ id: uid(), done: false, props: {} }, changes)));
         else mutate('바꿨습니다', (s) => { const x = findTask(s, t.id); if (x) Object.assign(x, changes); });

@@ -160,6 +160,7 @@
     tlScroll: null,
     quickType: null,
     openTasks: new Set(), // 세부 항목을 펼친 할 일
+    fill: null, // 빈 시간에 넣기 제안 { date, items: [{ id, start, end, why }] } — 넣기 전엔 저장 안 함
   };
 
   /* 되돌리기 기록은 새로고침해도 남도록 저장 (최근 40개, 약 2MB까지) */
@@ -1412,6 +1413,94 @@
     return items;
   }
 
+  /* ───────── 할 일을 빈 시간에 넣기 (제안만, 넣기 눌러야 일정이 됨) ───────── */
+  const TASK_MINS = [[15, '15분'], [30, '30분'], [60, '1시간'], [90, '1시간 30분'], [120, '2시간'], [180, '3시간'], [240, '4시간']];
+  const taskMins = (t) => (t && t.mins > 0 ? t.mins : 60);
+  const minsText = (m) => `${Math.floor(m / 60) ? `${Math.floor(m / 60)}시간` : ''}${m % 60 ? ` ${m % 60}분` : ''}`.trim();
+  // 마감 가까운 것부터, 반복·끝낸 할 일은 뺌
+  function fillCandidates(ds) {
+    const key = (t) => (t.date ? t.date : '9999-99-99');
+    return state.tasks.filter((t) => !t.done && !t.repeat)
+      .sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+  }
+  function planFill(ds, skip = []) {
+    const items = [];
+    const taken = [];
+    for (const t of fillCandidates(ds)) {
+      if (skip.includes(t.id)) continue;
+      if (items.length >= 5) break;
+      const len = taskMins(t);
+      const slot = freeSlots(ds, 15, 8, 22, taken).find(([a, b]) => b - a >= len);
+      if (!slot) continue;
+      const s = slot[0];
+      taken.push([s, s + len]);
+      const diff = t.date ? Math.round((parseYmd(t.date) - parseYmd(ds)) / 86400000) : null;
+      const why = diff == null ? '날짜 없음' : t.date < todayStr() ? '날짜 지남' : diff === 0 ? '이날까지' : `${formatDateKo(t.date).replace(/ \(.\)$/, '')}까지`;
+      items.push({ id: t.id, start: toHM(s), end: toHM(s + len), why });
+    }
+    return items;
+  }
+  function startFill() {
+    const ds = ui.selectedDate;
+    if (ds < todayStr()) { toast('지난 날에는 넣을 수 없어요. 오늘이나 앞날을 골라 주세요'); return; }
+    if (!state.tasks.some((t) => !t.done && !t.repeat)) { toast('넣을 할 일이 없어요'); return; }
+    const items = planFill(ds);
+    if (!items.length) { toast(`${formatDateKo(ds)}에는 할 일을 넣을 빈 시간이 없어요`); return; }
+    ui.fill = { date: ds, items, skip: [] };
+    const first = Math.min(...items.map((x) => toMin(x.start)));
+    ui.tlScroll = Math.max(0, first / 60 - 1.5) * HOUR_PX;
+    render();
+  }
+  function fillEvent(t, it, ds) {
+    return { id: uid(), title: t.title, date: ds, start: it.start, end: it.end, location: '', color: COLORS[1], memo: t.memo || '', props: t.props || {} };
+  }
+  function acceptFill(ids) {
+    const f = ui.fill;
+    if (!f) return;
+    const pick = f.items.filter((x) => ids.includes(x.id));
+    ui.fill = ids.length === f.items.length ? null : Object.assign({}, f, { items: f.items.filter((x) => !ids.includes(x.id)) });
+    if (ui.fill && !ui.fill.items.length) ui.fill = null;
+    mutate(pick.length > 1 ? `할 일 ${pick.length}개를 빈 시간에 넣었습니다` : `"${(findTask(state, pick[0].id) || {}).title || '할 일'}"을(를) ${pick[0].start}에 넣었습니다`, (st) => {
+      for (const it of pick) {
+        const t = findTask(st, it.id);
+        if (!t) continue;
+        st.events.push(fillEvent(t, it, f.date));
+        st.tasks = st.tasks.filter((x) => x.id !== it.id);
+      }
+    }, { noTrash: true });
+  }
+  function dropFill(id) {
+    const f = ui.fill;
+    if (!f) return;
+    f.items = f.items.filter((x) => x.id !== id);
+    f.skip.push(id);
+    if (!f.items.length) ui.fill = null;
+    render();
+  }
+  function fillBlocks(ds) {
+    const f = ui.fill;
+    if (!f || f.date !== ds) return '';
+    return f.items.map((it) => {
+      const t = findTask(state, it.id);
+      if (!t) return '';
+      const s = toMin(it.start), e = toMin(it.end);
+      return `<div class="tl-prop" data-fill="${it.id}" style="top:${s / 60 * HOUR_PX}px;height:${Math.max((e - s) / 60 * HOUR_PX, 22) - 2}px" title="${esc(t.title)} ${it.start}–${it.end} · ${esc(it.why)} — 제안이에요. 넣기 전엔 아무것도 안 바뀌어요">
+        <div class="t">✨ ${esc(t.title)}</div>
+        <div class="m">${it.start}–${it.end} · ${esc(it.why)}</div>
+        <div class="tp-btns"><button type="button" class="btn sm primary" data-fill-ok="${it.id}">넣기</button><button type="button" class="btn sm" data-fill-no="${it.id}">빼기</button></div>
+      </div>`;
+    }).join('');
+  }
+  function fillBar(dates) {
+    const f = ui.fill;
+    if (!f || !dates.includes(f.date)) return '';
+    return `<div class="tl-fillbar" role="status">
+      <div class="fb-txt"><b>✨ 할 일 ${f.items.length}개를 빈 시간에 넣어 봤어요</b><small>마감 가까운 것부터 · 넣기 전엔 아무것도 안 바뀌어요</small></div>
+      <button type="button" class="btn sm primary" data-fill-all>모두 넣기</button>
+      <button type="button" class="btn sm" data-fill-cancel>취소</button>
+    </div>`;
+  }
+
   let tlRO = null;
   function fitTimelineHead(el) {
     const ha = el.querySelector('.head-actions');
@@ -1480,7 +1569,7 @@
           }
         }
       }
-      return `<div class="tl-col ${ds === today ? 'is-today' : ''}" data-date="${ds}">${gaps}${blocks}${ds === today && state.settings.nowLine ? `<div class="tl-now" style="top:${nowTop}px"></div>` : ''}</div>`;
+      return `<div class="tl-col ${ds === today ? 'is-today' : ''}" data-date="${ds}">${ui.fill && ui.fill.date === ds ? '' : gaps}${blocks}${fillBlocks(ds)}${ds === today && state.settings.nowLine ? `<div class="tl-now" style="top:${nowTop}px"></div>` : ''}</div>`;
     }).join('');
 
     const hasAllday = dates.some((ds) => instances[ds].some((e) => !e.start || isMulti(e)));
@@ -1531,6 +1620,7 @@
         </div>
       </header>
       ${dayHeads}
+      ${fillBar(dates)}
       <div class="allday-wrap${hasAllday ? '' : ' empty'}"><div class="allday" style="--n:${n}"><span class="label">종일</span>${alldayCols}</div></div>
       <div class="tl-scroll">
         <div class="tl-grid">${hours}<div class="tl-cols" style="--n:${n}">${cols}</div></div>
@@ -1556,6 +1646,15 @@
       a.ondblclick = (e) => { e.stopPropagation(); closeFloating(); openEventModal(getInst(a.dataset.date, a.dataset.id)); };
       a.oncontextmenu = (e) => { e.preventDefault(); openContextMenu(getInst(a.dataset.date, a.dataset.id), e.clientX, e.clientY); };
     }
+    // 빈 시간에 넣기 제안: 날짜가 화면에서 벗어나면 접음
+    if (ui.fill && !dates.includes(ui.fill.date)) ui.fill = null;
+    for (const b of $$('[data-fill-ok]', el)) b.onclick = (e) => { e.stopPropagation(); acceptFill([b.dataset.fillOk]); };
+    for (const b of $$('[data-fill-no]', el)) b.onclick = (e) => { e.stopPropagation(); dropFill(b.dataset.fillNo); };
+    for (const p of $$('.tl-prop', el)) p.onclick = () => openTaskModal(findTask(state, p.dataset.fill));
+    const fAll = el.querySelector('[data-fill-all]');
+    if (fAll) fAll.onclick = () => acceptFill(ui.fill.items.map((x) => x.id));
+    const fNo = el.querySelector('[data-fill-cancel]');
+    if (fNo) fNo.onclick = () => { ui.fill = null; render(); };
     for (const g of $$('.tl-gap', el)) {
       g.onclick = (e) => {
         e.stopPropagation();
@@ -1946,6 +2045,7 @@
       <header class="panel-head">
         <h2>할 일</h2>
         <div class="head-actions">
+          <button class="btn sm fill-btn" data-act="fill" title="마감 가까운 할 일부터 ${esc(formatDateKo(ui.selectedDate))} 빈 시간에 넣어 보기 (넣기 전엔 안 바뀜)">✨ 빈 시간에 넣기</button>
           <div class="seg">
             <button data-f="all" class="${ui.taskFilter === 'all' ? 'on' : ''}">전체</button>
             <button data-f="day" class="${ui.taskFilter === 'day' ? 'on' : ''}">선택한 날</button>
@@ -1964,6 +2064,7 @@
             <span class="tt">${t.repeat ? `<span class="rp" title="${esc(K.repeatLabel(t.repeat, t.date || today))}">↻</span>` : ''}${esc(t.title)}</span>
             ${subs.length ? `<button class="sub-prog ${doneN === subs.length ? 'all' : ''}" title="세부 항목 ${open ? '접기' : '펼치기'}">${open ? '▾' : '▸'} ${doneN}/${subs.length}</button>` : ''}
             <span class="pcs">${propChips(t)}</span>
+            ${t.mins && !t.done ? `<span class="tmin" title="걸리는 시간">${minsText(t.mins)}</span>` : ''}
             ${dateChip(t)}
             <button class="x" title="삭제" aria-label="삭제">×</button>
           </li>
@@ -1974,6 +2075,7 @@
       <div class="task-hint">할 일을 달력이나 타임라인으로 끌어다 놓을 수 있습니다</div>`;
 
     for (const b of $$('.seg button', el)) b.onclick = () => { ui.taskFilter = b.dataset.f; render(); };
+    $('[data-act="fill"]', el).onclick = startFill;
 
     const input = $('.task-add input', el);
     input.onkeydown = (e) => {
@@ -2576,7 +2678,12 @@
         </label>
       </div>
       <p class="rep-hint muted-s" style="margin:-6px 0 10px"></p>
-      <label class="check"><input type="checkbox" name="done" ${d.done ? 'checked' : ''}> 완료</label>
+      <div class="field-row">
+        <label class="field"><span>걸리는 시간 (빈 시간에 넣을 때)</span>
+          <select name="mins">${TASK_MINS.map(([v, l]) => `<option value="${v}" ${v === taskMins(d) ? 'selected' : ''}>${l}${v === 60 ? ' (기본)' : ''}</option>`).join('')}</select>
+        </label>
+        <label class="check" style="align-self:end"><input type="checkbox" name="done" ${d.done ? 'checked' : ''}> 완료</label>
+      </div>
       <div class="field"><span>세부 항목</span>
         <ul class="sub-edit"></ul>
         <input type="text" class="sub-add" placeholder="세부 항목 추가 후 Enter" aria-label="세부 항목 추가">
@@ -2636,6 +2743,7 @@
         const repeat = readRepeat();
         const data = {
           title, date: f('date').value || (repeat ? todayStr() : null), done: f('done').checked, memo: f('memo').value, props: readPropFields(m),
+          mins: +f('mins').value === 60 ? undefined : +f('mins').value,
           repeat, subs: subs.filter((x) => x.title.trim()).map((x) => Object.assign(x, { title: x.title.trim() })),
         };
         closeModal();
@@ -3088,12 +3196,13 @@
   }
 
   /* ───────── 빈 시간 찾기 ───────── */
-  function freeSlots(date, minMinutes = 30, fromHour = 8, toHour = 22) {
+  function freeSlots(date, minMinutes = 30, fromHour = 8, toHour = 22, extra = []) {
     // 여러 날 일정은 시작일엔 시작 시각부터, 끝나는 날엔 끝 시각까지, 사이 날은 하루 종일 바쁨
     const busy = eventsOn(date).filter((e) => e.start)
       .map((e) => (isMulti(e)
         ? [date === e.date ? toMin(e.start) : 0, date === e.endDate ? toMin(e.end || '23:59') : 24 * 60]
         : [toMin(e.start), Math.max(toMin(e.end), toMin(e.start) + 15)]))
+      .concat(extra) // 빈 시간에 넣기: 이미 제안한 자리도 바쁨
       .sort((a, b) => a[0] - b[0]);
     const slots = [];
     let cur = fromHour * 60;
