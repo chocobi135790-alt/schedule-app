@@ -505,10 +505,10 @@ kbd {
 .ai-mark .ic-svg { width: 16px; height: 16px; }
 .ai-btn { border-color: #d0bfff; color: #5f3dc4; background: #f8f5ff; }
 .ai-btn:hover { background: #f0eaff; }
-body.ai-open .board { margin-right: 400px; }
+/* 4A: AI 창은 화면을 줄이지 않고 오른쪽 위에 겹쳐 뜸 (달력·시간표 그대로) */
 .ai-drawer {
   position: fixed; top: var(--topbar); right: 0; bottom: 0; width: 400px; z-index: 30;
-  background: var(--panel); border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(16, 24, 40, .06);
+  background: var(--panel); border-left: 1px solid var(--line); box-shadow: -12px 0 32px rgba(16, 24, 40, .14);
   display: flex; flex-direction: column;
 }
 .ai-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line-soft); }
@@ -577,7 +577,6 @@ body.ai-open .board { margin-right: 400px; }
 
 @media (max-width: 900px) {
   .ai-drawer { width: 100%; }
-  body.ai-open .board { margin-right: 0; }
 }
 .seg button { white-space: nowrap; }
 .field input[type="password"] { height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; outline: none; background: var(--panel); }
