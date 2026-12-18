@@ -1456,3 +1456,23 @@ body.drag-event:not(.tl-moving) .allday-wrap.empty { display: block; }
 .wr-date { height: 28px; font-size: 12px; }
 .wr-next { align-self: center; }
 .ag-note { margin: 2px 12px 6px; font-size: 12.5px; color: var(--muted); font-style: italic; }
+
+/* 시안 ④ 집중 타이머 — 기능용 기본 모양 (다듬기는 재미나이) */
+.focus-bar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 55; display: flex; align-items: center; gap: 10px;
+  background: #1b4332; color: #fff; padding: 8px 10px 8px 12px; border-radius: 999px; box-shadow: var(--shadow-lg); font-size: 13px; max-width: calc(100vw - 32px); white-space: nowrap; }
+.focus-bar.paused { background: #495057; }
+.focus-bar .fc-txt { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.focus-bar .fc-time { font-size: 20px; font-variant-numeric: tabular-nums; letter-spacing: .5px; }
+.focus-bar .fc-sub { color: rgba(255,255,255,.7); font-size: 12px; }
+.focus-bar .btn { background: rgba(255,255,255,.14); color: #fff; border-color: transparent; }
+.focus-bar .btn:hover { background: rgba(255,255,255,.24); }
+.fc-ring { width: 28px; height: 28px; flex: none; transform: rotate(-90deg); }
+.fc-ring circle { fill: none; stroke-width: 4; }
+.fc-ring .bg { stroke: rgba(255,255,255,.2); }
+.fc-ring .fg { stroke: #69db7c; stroke-linecap: round; transition: stroke-dasharray 1s linear; }
+.fc-check { transform: none; display: grid; place-items: center; border-radius: 50%; background: #69db7c; color: #1b4332; font-weight: 800; }
+body.has-focus .toast { bottom: 76px; }
+.tl-ev.focusing { box-shadow: 0 0 0 2px #2f9e44; }
+.tl-ev .fc-on { margin-left: 6px; font-size: 10.5px; font-weight: 700; color: #2f9e44; }
+.btn.fc-start:not(:disabled) { color: #2f9e44; border-color: #b2f2bb; }
+@media (prefers-reduced-motion: reduce) { .fc-ring .fg { transition: none; } }

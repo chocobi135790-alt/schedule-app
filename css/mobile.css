@@ -907,3 +907,22 @@ svg.ic {
 .wr-next { text-align: center; margin-top: 8px; }
 .wr-next .link { background: none; border: 0; color: var(--accent); font-weight: 700; min-height: 40px; }
 .m-note { margin: 6px 14px 0; font-size: 13px; color: var(--muted); font-style: italic; }
+
+/* 시안 ④ 집중 타이머 — 기능용 기본 모양 (다듬기는 재미나이) */
+.m-focus { position: fixed; left: 12px; right: 86px; bottom: calc(var(--tabs) + 16px); z-index: 60; min-height: 56px; display: flex; align-items: center; gap: 10px;
+  background: #1b4332; color: #fff; padding: 6px 6px 6px 12px; border-radius: 18px; box-shadow: var(--shadow-lg); }
+.m-focus.paused { background: #495057; }
+.m-focus .fc-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+.m-focus .fc-txt b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.m-focus .fc-txt small { font-size: 12px; color: rgba(255,255,255,.75); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-focus button { min-width: 44px; height: 44px; border-radius: 12px; background: rgba(255,255,255,.14); color: #fff; font-weight: 700; padding: 0 10px; }
+.m-focus .fc-ring { width: 32px; height: 32px; flex: none; transform: rotate(-90deg); }
+.m-focus .fc-ring circle { fill: none; stroke-width: 4; }
+.m-focus .fc-ring .bg { stroke: rgba(255,255,255,.2); }
+.m-focus .fc-ring .fg { stroke: #69db7c; stroke-linecap: round; transition: stroke-dasharray 1s linear; }
+.m-focus .fc-check { transform: none; display: grid; place-items: center; border-radius: 50%; background: #69db7c; color: #1b4332; font-weight: 800; }
+body.has-focus .m-toast { bottom: calc(var(--tabs) + 84px); }
+.d-ev.focusing { box-shadow: 0 0 0 2px #2f9e44; }
+.d-ev .fc-on { margin-left: 6px; font-size: 10.5px; font-weight: 700; color: #2f9e44; }
+.btn.fc-start { color: #2f9e44; border-color: #b2f2bb; margin-bottom: 10px; min-height: 48px; }
+@media (prefers-reduced-motion: reduce) { .m-focus .fc-ring .fg { transition: none; } }

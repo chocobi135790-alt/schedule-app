@@ -81,7 +81,7 @@
 
   function defaultSettings() {
     // smallHour: 숫자만 쓴 1~6시를 오전('am')/오후('pm')로, notify: 시작 몇 분 전 알림 (0=끔)
-    return { showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, dayEnd: 22, wrapHour: 21, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false, ranges: [], rangeButtons: null, startRange: null, myLayouts: [] };
+    return { showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, dayEnd: 22, wrapHour: 21, focusMins: 25, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false, ranges: [], rangeButtons: null, startRange: null, myLayouts: [] };
   }
 
   // 처음 여는 사람은 빈 상태로 시작 (예시는 Ctrl+K → "예시 데이터 넣기")
@@ -524,7 +524,7 @@
   const PAGE_ROWS = {
     fav: ['theme', 'smallHour', 'notify', 'startRange', 'aiMode', 'resetAll'],
     screen: ['theme', 'rangeBtns', 'startRange', 'layout', 'dayStartHour', 'nowLine'],
-    date: ['showHolidays', 'lunar', 'weekStart', 'smallHour', 'dayEnd'],
+    date: ['showHolidays', 'lunar', 'weekStart', 'smallHour', 'dayEnd', 'focusMins'],
     notify: ['notify', 'notifyPerm', 'wrapHour'],
   };
   // 찾기용: 줄 이름과 비슷한 말
@@ -542,6 +542,7 @@
     showHolidays: ['공휴일 보이기', '대체공휴일 빨간 날'],
     lunar: ['음력 날짜', '음력 1일 15일'],
     weekStart: ['한 주는 무슨 요일부터', '일요일 월요일 주 시작'],
+    focusMins: ['집중 시간', '집중 타이머 뽀모도로 포커스 25분'],
     wrapHour: ['하루 마무리', '저녁 정리 마무리 남은 할 일 내일로 한 줄 일기 회고'],
     dayEnd: ['하루 끝 시간', '저녁 밤 잠 몇 시까지 너무 많아요 넘쳐요 빈 시간'],
     notifyPerm: ['컴퓨터 알림', '알림 허용 권한'],
@@ -616,6 +617,7 @@
       case 'showHolidays': return sRow(key, '공휴일 보이기', '대체공휴일도 빨간 날로 보여요', sTog('showHolidays', st.showHolidays));
       case 'lunar': return sRow(key, '음력 날짜', K.supportsLunar ? '달력 날짜 옆에 작게 보여요' : '이 브라우저는 음력 계산을 지원하지 않아요', sSel('lunar', [['off', '보이지 않기'], ['some', '1일·15일만'], ['all', '매일']], st.lunar));
       case 'wrapHour': return sRow(key, '하루 마무리', '저녁에 한 번, 남은 할 일을 내일로 넘기고 오늘 한 줄을 남겨요 (남은 할 일이 있을 때만)', sSel('wrapHour', [[0, '끄기'], [19, '저녁 7시'], [20, '저녁 8시'], [21, '저녁 9시'], [22, '밤 10시'], [23, '밤 11시']], st.wrapHour == null ? 21 : st.wrapHour));
+      case 'focusMins': return sRow(key, '집중 시간', '일정·할 일에서 "▶ 집중 시작"을 누르면 이만큼 세어요 (이 기기에서만)', sSel('focusMins', [[15, '15분'], [25, '25분'], [45, '45분'], [50, '50분']], st.focusMins || 25));
       case 'dayEnd': return sRow(key, '하루 끝 시간', '이 시각까지를 하루로 봐요 · "너무 많아요"와 빈 시간에 넣기 기준', sSel('dayEnd', [18, 19, 20, 21, 22, 23, 24].map((h) => [h, h === 24 ? '자정' : `${h}시`]), st.dayEnd || 22));
       case 'weekStart': return sRow(key, '한 주는 무슨 요일부터', '달력과 "주" 기간에 적용돼요', sSel('weekStart', [[0, '일요일'], [1, '월요일']], st.weekStart));
       case 'notifyPerm': {
@@ -655,6 +657,7 @@
     on('weekStart', (t) => set((s) => { s.settings.weekStart = +t.value; }));
     on('dayEnd', (t) => set((s) => { s.settings.dayEnd = +t.value; }));
     on('wrapHour', (t) => set((s) => { s.settings.wrapHour = +t.value; }));
+    on('focusMins', (t) => set((s) => { s.settings.focusMins = +t.value; }));
     for (const b of $$('[data-go]', box)) {
       b.onclick = async () => {
         const go = b.dataset.go;
@@ -1484,6 +1487,64 @@
     }
     return items;
   }
+  /* ───────── 집중 타이머: 이 기기에만 저장 (schedule.focus), 시계 기준이라 새로 열어도 이어짐 ───────── */
+  const FOCUS_KEY = 'schedule.focus', FOCUS_LOG = 'schedule.focusLog';
+  function focusGet() { try { return JSON.parse(localStorage.getItem(FOCUS_KEY)); } catch (e) { return null; } }
+  function focusSet(f) { if (f) localStorage.setItem(FOCUS_KEY, JSON.stringify(f)); else localStorage.removeItem(FOCUS_KEY); }
+  function focusCount() { try { const l = JSON.parse(localStorage.getItem(FOCUS_LOG)); return l && l.date === todayStr() ? l.n : 0; } catch (e) { return 0; } }
+  function focusAddCount() { const n = focusCount() + 1; localStorage.setItem(FOCUS_LOG, JSON.stringify({ date: todayStr(), n })); return n; }
+  function focusLeft(f) { return f.mins * 60000 - ((f.paused || Date.now()) - f.start - (f.pausedMs || 0)); }
+  function focusOn(kind, id) { const f = focusGet(); return !!(f && !f.done && f.kind === kind && f.id === id); }
+  const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
+  function startFocus(kind, item, mins) {
+    const old = focusGet();
+    const m = mins || state.settings.focusMins || 25;
+    focusSet({ kind: item ? kind : null, id: item ? item.id : null, title: item ? item.title : '집중', start: Date.now(), mins: m, paused: 0, pausedMs: 0 });
+    toast(old && !old.done ? `"${old.title}" 집중을 멈추고 새로 시작했어요` : `${m}분 집중 시작 — 아래 막대에서 잠깐 멈추거나 끝낼 수 있어요`);
+    drawFocus(true);
+    render();
+  }
+  function endFocus(msg) { focusSet(null); drawFocus(); render(); if (msg) toast(msg); }
+  let focusMode = '';
+  function drawFocus(force) {
+    let bar = $('#focus-bar');
+    const f = focusGet();
+    document.body.classList.toggle('has-focus', !!f);
+    if (!f) { if (bar) bar.remove(); focusMode = ''; return; }
+    if (!f.done && focusLeft(f) <= 0) {
+      f.done = true; f.n = focusAddCount(); focusSet(f);
+      toast(`집중 ${f.mins}분 끝! 오늘 ${f.n}번째예요`);
+      if ('Notification' in window && Notification.permission === 'granted') { try { new Notification('집중 끝', { body: `${f.title} · ${f.mins}분 · 오늘 ${f.n}번째`, tag: 'focus' }); } catch (e) { /* 알림 못 띄움 */ } }
+      force = true; render();
+    }
+    if (!bar) { bar = document.createElement('div'); bar.id = 'focus-bar'; bar.setAttribute('role', 'status'); document.body.appendChild(bar); force = true; }
+    const mode = f.done ? 'done' : f.paused ? 'paused' : 'run';
+    if (force || mode !== focusMode) {
+      focusMode = mode;
+      bar.className = `focus-bar ${mode}`;
+      const task = f.kind === 'task' ? findTask(state, f.id) : null;
+      bar.innerHTML = f.done
+        ? `<span class="fc-ring fc-check" aria-hidden="true">✓</span><span class="fc-txt"><b>${f.mins}분 집중 끝!</b> ${esc(f.title)} · 오늘 ${f.n}번째</span>
+          ${task && !task.done ? '<button type="button" class="btn sm" data-fc="task-done">✓ 할 일 끝냄</button>' : ''}
+          <button type="button" class="btn sm" data-fc="again">한 번 더</button><button type="button" class="btn sm" data-fc="close">닫기</button>`
+        : `<svg class="fc-ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15" class="bg"/><circle cx="18" cy="18" r="15" class="fg" pathLength="100"/></svg>
+          <span class="fc-txt">${f.paused ? '잠깐 멈춤' : '집중 중'} · <b>${esc(f.title)}</b></span>
+          <b class="fc-time"></b><span class="fc-sub">/ ${f.mins}분 · 오늘 ${focusCount() + 1}번째</span>
+          <button type="button" class="btn sm" data-fc="pause">${f.paused ? '▶ 다시' : '❚❚ 잠깐'}</button><button type="button" class="btn sm" data-fc="stop">■ 끝</button>`;
+      const on = (k, fn) => { const b = $(`[data-fc="${k}"]`, bar); if (b) b.onclick = fn; };
+      on('pause', () => { const g = focusGet(); if (!g) return; if (g.paused) { g.pausedMs = (g.pausedMs || 0) + Date.now() - g.paused; g.paused = 0; } else g.paused = Date.now(); focusSet(g); drawFocus(); });
+      on('stop', () => { const g = focusGet(); const used = g ? Math.floor((g.mins * 60000 - focusLeft(g)) / 60000) : 0; endFocus(`집중을 끝냈어요 (${used}분)`); });
+      on('close', () => endFocus());
+      on('again', () => { const g = focusGet(); startFocus(g.kind, g.kind ? { id: g.id, title: g.title } : null, g.mins); });
+      on('task-done', () => { const id = f.id; focusSet(null); drawFocus(); toggleTask(id, true); });
+    }
+    if (!f.done) {
+      const left = focusLeft(f);
+      $('.fc-time', bar).textContent = mmss(left);
+      $('.fc-ring .fg', bar).style.strokeDasharray = `${Math.max(0, Math.min(100, 100 - left / (f.mins * 600))).toFixed(1)} 100`;
+    }
+  }
+
   /* ───────── 하루 마무리: 저녁에 한 번, 남은 할 일 정리 + 오늘 한 줄 ───────── */
   const WRAP_KEY = 'schedule.wrapShown';
   const noteOf = (ds) => (state.notes || []).find((n) => n.date === ds);
@@ -1717,8 +1778,8 @@
         }
         const tip = `${e.title}\n${e.start}–${e.end}${e.location ? ` · ${e.location}` : ''}${e.repeat ? `\n↻ ${K.repeatLabel(e.repeat, e.seriesDate || e.date)}` : ''}`;
         const pulse = ui.justAddedId && ui.justAddedId === e.id ? ' just-added' : '';
-        return `<div class="tl-ev ${n > 3 ? 'compact' : ''} ${stack ? 'stack' : ''}${pulse}" title="${esc(tip)}" data-id="${e.id}" data-date="${ds}" style="--c:${e.color};top:${top}px;height:${h - 2}px;left:calc(${left}% + 2px);width:calc(${w}% - 4px)${stack ? `;z-index:${2 + col}` : ''}">
-          <div class="t">${e.repeat ? '<span class="rp" title="반복">↻</span>' : ''}${esc(e.title)}</div>
+        return `<div class="tl-ev ${n > 3 ? 'compact' : ''} ${stack ? 'stack' : ''}${pulse}${focusOn('ev', e.id) ? ' focusing' : ''}" title="${esc(tip)}" data-id="${e.id}" data-date="${ds}" style="--c:${e.color};top:${top}px;height:${h - 2}px;left:calc(${left}% + 2px);width:calc(${w}% - 4px)${stack ? `;z-index:${2 + col}` : ''}">
+          <div class="t">${e.repeat ? '<span class="rp" title="반복">↻</span>' : ''}${esc(e.title)}${focusOn('ev', e.id) ? '<span class="fc-on">● 집중 중</span>' : ''}</div>
           <div class="m"><span class="ev-time">${esc(e.start)}–${esc(e.end)}</span>${e.location ? ` · ${esc(e.location)}` : ''}</div>
           ${h >= 62 ? `<div class="pc">${propChips(e)}</div>` : ''}
           <div class="resize" title="끌어서 길이 조절"></div>
@@ -2395,6 +2456,7 @@
       </div>
       <div class="peek-colors" title="색 빠르게 변경">${COLORS.map((c) => `<button type="button" data-c="${c}" class="${c === ev.color ? 'on' : ''}" style="--c:${c}" aria-label="색 선택"></button>`).join('')}</div>
       <div class="peek-foot">
+        <button type="button" class="btn sm fc-start" data-act="focus" ${focusOn('ev', ev.id) ? 'disabled' : ''}>${focusOn('ev', ev.id) ? '● 집중 중' : '▶ 집중 시작'}</button>
         <button type="button" class="btn sm danger" data-act="del">삭제</button>
         <button type="button" class="btn sm ghost" data-act="dup">복제</button>
         <span class="spacer"></span>
@@ -2408,6 +2470,7 @@
     box.querySelector('[data-act="edit"]').onclick = () => { closeFloating(); openEventModal(ev); };
     box.querySelector('[data-act="dup"]').onclick = () => { closeFloating(); duplicateEvent(ev); };
     box.querySelector('[data-act="del"]').onclick = () => { closeFloating(); deleteEventByDrag(ev); };
+    box.querySelector('[data-act="focus"]').onclick = () => { closeFloating(); startFocus('ev', ev); };
     box.querySelector('[data-act="ai"]').onclick = () => { closeFloating(); if (window.ScheduleAI) { window.ScheduleAI.open(); window.ScheduleAI.attach('event', ev.id, ev.date); } };
     for (const cb of $$('.peek-colors button', box)) {
       cb.onclick = () => {
@@ -2896,6 +2959,7 @@
       <div class="modal-actions">
         ${isNew ? '' : '<button type="button" class="btn danger" data-act="delete">삭제</button>'}
         ${isNew ? '' : '<button type="button" class="btn" data-act="toevent">일정으로 변경</button>'}
+        ${isNew || task.done ? '' : '<button type="button" class="btn fc-start" data-act="focus">▶ 집중</button>'}
         <span class="spacer"></span>
         <button type="button" class="btn" data-act="cancel">취소</button>
         <button type="button" class="btn primary" data-act="save">저장</button>
@@ -2957,6 +3021,8 @@
       $('[data-act="cancel"]', m).onclick = closeModal;
       const del = $('[data-act="delete"]', m);
       if (del) del.onclick = () => { closeModal(); mutate('할 일을 삭제했습니다', (s) => { s.tasks = s.tasks.filter((x) => x.id !== task.id); }); };
+      const fcb = $('[data-act="focus"]', m);
+      if (fcb) fcb.onclick = () => { closeModal(); startFocus('task', task); };
       const toEv = $('[data-act="toevent"]', m);
       if (toEv) toEv.onclick = () => {
         closeModal();
@@ -3247,6 +3313,7 @@
       { label: '화면 배치 변경', run: openLayoutModal },
       { label: '설정: 내 분류 (태그·중요도) 만들기', run: () => openSettings('props') },
       { label: '하루 마무리 열기 (남은 할 일 정리 · 오늘 한 줄)', run: () => openWrap() },
+      { label: `집중 타이머 시작 (${state.settings.focusMins || 25}분 · 뽀모도로)`, run: () => startFocus(null, null) },
       { label: '설정: 공휴일·음력·주 시작', run: () => openSettings('date') },
       ...[[1, '하루'], [3, '3일'], [7, '주간']].map(([v, l]) => ({ label: `타임라인 ${l} 보기`, run: () => setTimelineDays(v) })),
       { label: '하루 루틴 열기', run: openTemplates },
@@ -4034,6 +4101,9 @@ ${ask}
   // 알림: 30초마다 확인
   checkReminders();
   setInterval(checkReminders, 30 * 1000);
+  // 집중 타이머: 1초마다 남은 시간
+  drawFocus(true);
+  setInterval(() => { if (focusGet()) drawFocus(); }, 1000);
   // 하루 마무리: 저녁에 한 번 (열 때 + 1분마다 확인)
   setTimeout(maybeWrap, 800);
   setInterval(() => { if (!document.hidden) maybeWrap(); }, 60 * 1000);
