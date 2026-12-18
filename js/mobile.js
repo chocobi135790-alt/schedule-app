@@ -1043,7 +1043,7 @@
   /* ───────── 할 일 화면 ───────── */
   function renderTasks() {
     const today = todayStr();
-    const filters = [['open', '할 일'], ['today', '오늘'], ['done', '완료'], ['all', '전체']];
+    const filters = [['open', '남은 것'], ['today', '오늘'], ['done', '끝낸 것'], ['all', '전체']];
     let list = state.tasks.slice();
     if (ui.taskFilter === 'open') list = list.filter((t) => !t.done);
     if (ui.taskFilter === 'today') list = list.filter((t) => !t.done && t.date && t.date <= today);
@@ -1053,7 +1053,7 @@
       ['오늘', (t) => !t.done && t.date === today],
       ['앞으로', (t) => !t.done && t.date && t.date > today],
       ['날짜 없음', (t) => !t.done && !t.date],
-      ['완료', (t) => t.done],
+      ['끝낸 것', (t) => t.done],
     ];
     const row = (t) => {
       const subs = t.subs || [];
