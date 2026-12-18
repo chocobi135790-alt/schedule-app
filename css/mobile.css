@@ -926,3 +926,7 @@ body.has-focus .m-toast { bottom: calc(var(--tabs) + 84px); }
 .d-ev .fc-on { margin-left: 6px; font-size: 10.5px; font-weight: 700; color: #2f9e44; }
 .btn.fc-start { color: #2f9e44; border-color: #b2f2bb; margin-bottom: 10px; min-height: 48px; }
 @media (prefers-reduced-motion: reduce) { .m-focus .fc-ring .fg { transition: none; } }
+
+/* 가: 입력칸 미리보기 — 쓴 말에서 찾은 것은 진하게, 장소 빈칸은 흐리게 */
+.m-quick-preview span.hit { background: var(--accent-weak); color: var(--accent); font-weight: 700; }
+.m-quick-preview span.ghost { background: transparent; border: 1px dashed var(--line); color: var(--faint); }

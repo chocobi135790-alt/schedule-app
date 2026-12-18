@@ -480,15 +480,14 @@
     openSheet('', (m) => draw(m));
   }
 
-  /* ───────── 사용법 (쓰기 · 누르기·끌기 · AI) ───────── */
-  function openHelpSheet(tab = 'write') {
+  /* ───────── 사용법 (누르기·끌기 · AI) — 쓰는 법은 입력칸 미리보기가 보여 줌 ───────── */
+  function openHelpSheet(tab = 'touch') {
     const TOUCH = [['👆', '빈 시간 누르기', '그 시간에 새 일정'], ['✋', '일정 꾹 눌러 끌기', '다른 시간 · 위 주간 칸의 다른 날로'], ['⬆️', '끌어서 위 칸에 놓기', '시간만 빼기'],
       ['✕', '끌어서 아래 ✕에 놓기', '지우기 (더보기에서 되살리기)'], ['✨', '끌어서 ✨ 칸에 놓기', 'AI에게 이 일정 물어보기'], ['↔️', '주간 칸을 옆으로 밀기', '지난주 · 다음 주'],
       ['🏠', '아래 "오늘" 탭 한 번 더', '처음 화면으로 (오늘 · 지금 시각)']];
     const AI = [['＋ → ✨ AI에게', '부탁을 쓰면 고른 AI가 열려요 (무료)'], ['답 복사 → 붙여넣기', '"일정:" 줄을 찾아 골라 넣어요'], ['일정을 ✨에 놓기', '길·주차·준비물 같은 질문 버튼']];
     openSheet(`<h3 class="sh-title">사용법</h3>
-      <div class="seg hp-seg"><button data-tab="write">✍️ 쓰기</button><button data-tab="touch">👆 누르기·끌기</button><button data-tab="ai">✨ AI</button></div>
-      <section data-pane="write"><p class="muted">위 칸에 말하듯 쓰고 추가.</p></section>
+      <div class="seg hp-seg"><button data-tab="touch">👆 누르기·끌기</button><button data-tab="ai">✨ AI</button></div>
       <section data-pane="touch">${TOUCH.map(([i, a, b]) => `<div class="hp-row"><i class="hp-ic">${i}</i><span><b>${a}</b><small>${b}</small></span></div>`).join('')}</section>
       <section data-pane="ai">${AI.map(([a, b]) => `<div class="hp-row"><span><b>${a}</b><small>${b}</small></span></div>`).join('')}</section>
       <button class="btn wide" data-close>닫기</button>`, (m) => {
@@ -2342,16 +2341,18 @@ ${ask}
     const has = (part) => (r.spans || []).some((x) => x.part === part);
     const ign = (part) => (has(part) ? `<button type="button" class="qp-x" data-ign="${part}" aria-label="이 말은 날짜·시간으로 읽지 않기">×</button>` : '');
     const chips = [`<span class="qp ${r.type}">${r.type === 'task' ? '할 일' : '일정'}</span>`];
-    if (r.date) chips.push(`<span class="qpc">${esc(r.endDate ? `${shortDate(r.date)}~${shortDate(r.endDate)}` : `${shortDate(r.date)} ${relKo(r.date)}`)}${ign('date')}</span>`);
+    const hc = (part) => (has(part) ? 'qpc hit' : 'qpc');
+    if (r.date) chips.push(`<span class="${hc('date')}">${esc(r.endDate ? `${shortDate(r.date)}~${shortDate(r.endDate)}` : `${shortDate(r.date)} ${relKo(r.date)}`)}${ign('date')}</span>`);
     if (r.type === 'event') {
-      chips.push(`<span class="qpc">${r.start ? `${r.start}–${r.end}` : '하루 종일'}${r.start ? ign('time') : ''}</span>`);
+      chips.push(`<span class="${hc('time')}">${r.start ? `${r.start}–${r.end}` : '하루 종일'}${r.start ? ign('time') : ''}</span>`);
       if (r.ambiguousHour && r.start) {
         const isPm = toMin(r.start) >= 12 * 60;
         chips.push(`<button type="button" class="qp-flip${r.hourGuessed ? ' guessed' : ''}" data-qflip>${r.hourGuessed ? `${isPm ? '오후' : '오전'}로 봤어요 ⇄` : isPm ? '오후 ⇄ 오전' : '오전 ⇄ 오후'}</button>`);
       }
     }
-    if (r.location) chips.push(`<span class="qpc">@${esc(r.location)}${ign('location')}</span>`);
-    if (r.repeat) chips.push(`<span class="qpc">↻ ${esc(K.repeatLabel(r.repeat, r.date || todayStr()))}${ign('repeat')}</span>`);
+    if (r.location) chips.push(`<span class="qpc hit">@${esc(r.location)}${ign('location')}</span>`);
+    else if (r.type === 'event') chips.push('<span class="qpc ghost">@장소</span>');
+    if (r.repeat) chips.push(`<span class="qpc hit">↻ ${esc(K.repeatLabel(r.repeat, r.date || todayStr()))}${ign('repeat')}</span>`);
     chips.push(`<b>${esc(r.title || v)}</b>`);
     // "@" 뒤를 쓰는 중이면 전에 갔던 장소 추천
     const at = v.match(/@([^@]*)$/);

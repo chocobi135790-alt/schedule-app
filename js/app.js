@@ -2547,17 +2547,20 @@
   }
 
   function describeParse(r) {
+    const hit = (part) => (r.spans || []).some((x) => x.part === part);
+    const chip = (part, ic, color, text, label) => `<span class="qp-chip${hit(part) ? ' hit' : ''}" data-part="${part}" title="${label}${hit(part) ? ' (쓴 말에서 찾음)' : ''}">${icSvg(ic, color)}${text}</span>`;
     const chips = [];
-    if (r.date) chips.push(`<span class="qp-chip"><b>날짜</b>${esc(r.type === 'event' ? rangeKo(r.date, r.endDate) : formatDateKo(r.date))}</span>`);
+    if (r.date) chips.push(chip('date', 'cal', '#4c6ef5', esc(r.type === 'event' ? rangeKo(r.date, r.endDate) : formatDateKo(r.date)), '날짜'));
     if (r.type === 'event') {
-      chips.push(`<span class="qp-chip"><b>시간</b>${r.start ? `${r.start}–${r.end}` : '종일'}</span>`);
+      chips.push(chip('time', 'clock', '#f08c00', r.start ? `${r.start}–${r.end}` : '종일', '시간'));
       if (r.ambiguousHour && r.start) {
         const isPm = toMin(r.start) >= 12 * 60;
         chips.push(`<button type="button" class="qp-flip${r.hourGuessed ? ' guessed' : ''}" id="qp-flip" title="오전/오후 변경">${r.hourGuessed ? `${isPm ? '오후' : '오전'}로 봤어요 ⇄` : isPm ? '오후 ⇄ 오전' : '오전 ⇄ 오후'}</button>`);
       }
     }
-    if (r.location) chips.push(`<span class="qp-chip"><b>장소</b>${esc(r.location)}</span>`);
-    if (r.repeat) chips.push(`<span class="qp-chip"><b>반복</b>${esc(K.repeatLabel(r.repeat, r.date || todayStr()))}</span>`);
+    if (r.location) chips.push(chip('location', 'pin', '#fa5252', esc(r.location), '장소'));
+    else if (r.type === 'event') chips.push(`<span class="qp-chip ghost" data-part="location" title="@ 뒤에 쓰면 장소로 들어가요">${icSvg('pin', '#adb5bd')}@장소</span>`);
+    if (r.repeat) chips.push(chip('repeat', 'repeat', '#228be6', esc(K.repeatLabel(r.repeat, r.date || todayStr())), '반복'));
     return chips.join('');
   }
 
@@ -3242,8 +3245,8 @@
     openModal('', (m) => { m.classList.add('wide'); draw(m); }, { focus: false });
   }
 
-  /* ───────── 도움말: 쓰기 · 끌기 · 단축키 ───────── */
-  function openHelp(tab = 'write') {
+  /* ───────── 도움말: 끌기 · 단축키 (쓰는 법은 입력칸 미리보기가 그 자리에서 보여 줌) ───────── */
+  function openHelp(tab = 'drag') {
     const DRAG = [
       ['↕️', '일정을 위아래로 끌기', '시간 옮기기 (끝에 가면 저절로 스크롤)'],
       ['↔️', '일정을 시간표 왼쪽·오른쪽 끝에 잠깐 두기', '지난·다음 기간으로 넘어가기'],
@@ -3260,14 +3263,10 @@
     openModal(`
       <h3>사용법</h3>
       <div class="hp-tabs" role="tablist">
-        <button data-tab="write" role="tab">✍️ 쓰기</button>
         <button data-tab="drag" role="tab">🖱️ 끌기</button>
         <button data-tab="keys" role="tab">⌨️ 단축키</button>
       </div>
       <div class="hp-body">
-        <section data-pane="write">
-          <p class="hp-lead">위쪽 입력칸(<kbd>/</kbd>)에 말하듯 쓰고 Enter.</p>
-        </section>
         <section data-pane="drag">${DRAG.map(([i, a, b]) => `<div class="hp-drag"><span class="hp-ic">${i}</span><div><b>${a}</b><small>${b}</small></div></div>`).join('')}</section>
         <section data-pane="keys"><div class="hp-keys">${KEYS.map(([k, t]) => `<div><kbd>${k}</kbd><span>${t}</span></div>`).join('')}</div></section>
       </div>
@@ -3996,14 +3995,13 @@ ${ask}
     sec.innerHTML = `
       <div>
         <h2>반갑습니다! 일정을 문장으로 적어 보세요</h2>
-        <p class="muted-s">위의 입력창(<kbd>/</kbd>)에 날짜·시간·장소(@)를 말하듯 적고 Enter를 누르면 알아서 나눠 저장합니다. 쓰는 규칙은 <button class="linklike" data-act="rules">사용법</button>에 있어요.</p>
+        <p class="muted-s">위의 입력창(<kbd>/</kbd>)에 날짜·시간·장소(@)를 말하듯 적고 Enter를 누르면 알아서 나눠 저장합니다. 쓰는 동안 입력칸 아래에 어떻게 나뉘는지 보여요.</p>
       </div>
       <div class="welcome-actions">
         <button class="btn sm" data-act="sample">예시 일정 넣어 보기</button>
         <button class="btn sm" data-act="import">백업·.ics 가져오기</button>
         <button class="btn sm ghost" data-act="close">닫기</button>
       </div>`;
-    $('[data-act="rules"]', sec).onclick = () => openHelp('write');
     $('[data-act="sample"]', sec).onclick = () => mutate('예시 일정을 넣었습니다', (s) => { const x = seed(); s.events = x.events; s.tasks = x.tasks; });
     $('[data-act="import"]', sec).onclick = () => openSettings('data');
     $('[data-act="close"]', sec).onclick = () => { localStorage.setItem(WELCOME_KEY, '1'); render(); };

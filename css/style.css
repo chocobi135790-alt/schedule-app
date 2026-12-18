@@ -1476,3 +1476,9 @@ body.has-focus .toast { bottom: 76px; }
 .tl-ev .fc-on { margin-left: 6px; font-size: 10.5px; font-weight: 700; color: #2f9e44; }
 .btn.fc-start:not(:disabled) { color: #2f9e44; border-color: #b2f2bb; }
 @media (prefers-reduced-motion: reduce) { .fc-ring .fg { transition: none; } }
+
+/* 가: 입력칸 미리보기 칩 — 쓴 말에서 찾은 것은 진하게, 장소 빈칸은 흐리게 */
+.qp-chip { display: inline-flex; align-items: center; gap: 4px; }
+.qp-chip .ic { width: 14px; height: 14px; }
+.qp-chip.hit { background: var(--accent-weak); color: var(--accent); font-weight: 600; }
+.qp-chip.ghost { background: transparent; border: 1px dashed var(--line); color: var(--faint); }
