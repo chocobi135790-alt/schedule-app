@@ -1467,9 +1467,15 @@
   }
 
   /* ───────── + 버튼: 바로 새 일정 창 (맨 위 칩으로 일정 / 할 일 / AI 바꾸기) ───────── */
+  // 새 일정 기본 시간: 오늘이면 지금 다음 정각부터, 다른 날이면 9시부터 1시간 (3A)
+  function newSlot(date) {
+    let h = 9;
+    if (date === todayStr()) { const n = new Date(); h = Math.min(n.getHours() + 1, 23); }
+    return { start: toHM(h * 60), end: toHM(Math.min(h * 60 + 60, 24 * 60 - 1)) };
+  }
   function openAdd(date = ui.date) {
     if (ui.tab === 'tasks') openTaskSheet({ date: null }, true);
-    else openEventSheet({ date, start: null }, true);
+    else openEventSheet(Object.assign({ date }, newSlot(date)), true);
   }
   const kindSeg = (kind) => `<div class="seg kind-seg">${[['event', '🗓️ 일정'], ['task', '☑️ 할 일'], ['ai', '✨ AI에게'], ['routine', '🔁 루틴']]
     .map(([k, l]) => `<button type="button" data-kind="${k}" class="${k === kind ? 'on' : ''}">${l}</button>`).join('')}</div>`;
@@ -1489,7 +1495,7 @@
       if (b.classList.contains('on')) return;
       const text = (getText() || '').trim();
       const date = getDate() || ui.date;
-      if (b.dataset.kind === 'event') openEventSheet({ date, start: null, title: text }, true);
+      if (b.dataset.kind === 'event') openEventSheet(Object.assign({ date, title: text }, newSlot(date)), true);
       else if (b.dataset.kind === 'task') openTaskSheet({ date: ui.tab === 'tasks' ? null : date, title: text }, true);
       else if (b.dataset.kind === 'routine') openRoutinesSheet(date);
       else openAiSheet(date, text);
@@ -1825,6 +1831,8 @@ ${ask}
           refresh();
           got.push(`${f('start').value}–${f('end').value}`);
         }
+        // 날짜(또는 반복)는 썼는데 시간은 없으면 입력칸과 같이 하루 종일 (3A: 처음 열 때 넣어 둔 시간은 빼기)
+        else if ((r.hasDate || r.repeat) && !r.endDate && mode === 'time') { setMode('allday'); got.push('하루 종일'); }
         if (r.location) { f('location').value = r.location; drawPlaces(); got.push('@' + r.location); }
         if (r.repeat) { curRep = r.repeat; f('repeat').innerHTML = repeatOptions(r.repeat, f('date').value); $('.more-f', m).open = true; got.push('↻ ' + K.repeatLabel(r.repeat, f('date').value)); }
         const note = $('.t-parsed', m);
