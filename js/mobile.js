@@ -733,6 +733,82 @@
     return { bar, blocks };
   }
 
+  /* ───────── 찾기 (PC Ctrl K와 같은 묶음: 다가오는 일정 · 할 일 · 지난 일정) ───────── */
+  function relDay(ds) {
+    const d = Math.round((parseYmd(ds) - parseYmd(todayStr())) / 86400000);
+    if (d === 0) return '오늘';
+    if (d === 1) return '내일';
+    if (d === 2) return '모레';
+    if (d === -1) return '어제';
+    const a = Math.abs(d), side = d > 0 ? '뒤' : '전';
+    if (a < 7) return `${a}일 ${side}`;
+    if (a < 35) return `${Math.round(a / 7)}주 ${side}`;
+    if (a < 365) return `${Math.round(a / 30)}달 ${side}`;
+    return `${Math.round(a / 365)}년 ${side}`;
+  }
+  const mdW = (ds) => { const d = parseYmd(ds); return `${d.getMonth() + 1}/${d.getDate()} (${WD_NAMES[d.getDay()]})`; };
+  function searchHits(query) {
+    const lower = query.trim().toLowerCase();
+    const today = todayStr();
+    const hit = (...xs) => xs.join(' ').toLowerCase().includes(lower);
+    const evs = state.events.filter((e) => hit(e.title, e.location || '', e.memo || ''))
+      .map((e) => { const nx = nextOccurrence(e); return { e, ds: nx || e.date, past: e.repeat ? !nx : (isMulti(e) ? e.endDate : e.date) < today }; });
+    const up = evs.filter((x) => !x.past).sort((a, b) => a.ds.localeCompare(b.ds) || (a.e.start || '').localeCompare(b.e.start || ''));
+    const past = evs.filter((x) => x.past).sort((a, b) => b.ds.localeCompare(a.ds));
+    const tasks = state.tasks.filter((t) => hit(t.title, t.memo || '')).sort((a, b) => (a.done - b.done) || (a.date || '9999').localeCompare(b.date || '9999'));
+    const locCount = {};
+    for (const x of evs) if (x.e.location) locCount[x.e.location] = (locCount[x.e.location] || 0) + 1;
+    const locs = Object.entries(locCount).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([l]) => l);
+    return { up, past, tasks, locs, total: evs.length + tasks.length };
+  }
+  function openSearch() {
+    const view = { q: '', filter: 'all', expanded: new Set() };
+    openSheet(`<h2>일정 찾기</h2>
+      <input class="big" name="find" type="search" placeholder="제목·장소·메모 (예: 치과)" enterkeyhint="search" autocomplete="off">
+      <div class="fd-chips" hidden></div>
+      <div class="fd-list"><p class="muted fd-empty">찾을 말을 쓰면 다가오는 일정 · 할 일 · 지난 일정으로 묶어 보여 줘요</p></div>`, (m) => {
+      const input = $('[name="find"]', m);
+      const chipsEl = $('.fd-chips', m), listEl = $('.fd-list', m);
+      const draw = () => {
+        const q = view.q.trim();
+        if (!q) { chipsEl.hidden = true; listEl.innerHTML = '<p class="muted fd-empty">찾을 말을 쓰면 다가오는 일정 · 할 일 · 지난 일정으로 묶어 보여 줘요</p>'; return; }
+        const H = searchHits(q);
+        if (!H.total) { chipsEl.hidden = true; listEl.innerHTML = `<p class="muted fd-empty">"${esc(q)}"(이)가 들어간 일정·할 일이 없어요</p>`; return; }
+        const evN = H.up.length + H.past.length;
+        const chips = [['all', `전체 ${H.total}`], ['ev', `일정 ${evN}`], ['task', `할 일 ${H.tasks.length}`], ...H.locs.map((l) => [`loc:${l}`, `장소: ${l}`])]
+          .filter(([k]) => k === 'all' || (k === 'ev' ? evN : k === 'task' ? H.tasks.length : true));
+        if (!chips.some(([k]) => k === view.filter)) view.filter = 'all';
+        chipsEl.hidden = false;
+        chipsEl.innerHTML = chips.map(([k, l]) => `<button class="fd-chip ${view.filter === k ? 'on' : ''}" data-f="${esc(k)}">${esc(l)}</button>`).join('');
+        const f = view.filter, loc = f.startsWith('loc:') ? f.slice(4) : null;
+        const byLoc = (xs) => (loc ? xs.filter((x) => x.e.location === loc) : xs);
+        const cap = (key, list) => { const n = view.expanded.has(key) ? list.length : f === 'all' ? 3 : 8; return [list.slice(0, n), list.length - n]; };
+        const evRow = ({ e, ds }) => `<button class="fd-row" data-ev="${e.id}" data-date="${ds}"><span class="fd-date"><b>${mdW(ds)}</b><small>${relDay(ds)}</small></span><span class="fd-bar" style="--c:${e.color || COLORS[0]}"></span><span class="fd-main"><b>${esc(e.title)}</b><small>${e.repeat ? '↻ ' : ''}${e.start ? `${e.start}${e.end ? `–${e.end}` : ''}` : '하루 종일'}${e.location ? ` · ${esc(e.location)}` : ''}</small></span></button>`;
+        const tkRow = (t) => `<button class="fd-row" data-tk="${t.id}"><span class="fd-date">${t.date ? `<b>${mdW(t.date)}</b><small>${relDay(t.date)}</small>` : '<b>—</b>'}</span><span class="fd-bar" style="--c:${t.done ? '#adb5bd' : '#2f9e44'}"></span><span class="fd-main"><b>${esc(t.title)}</b><small>${t.done ? '끝냄' : '할 일'}</small></span></button>`;
+        const sec = (name, key, list, row) => {
+          if (!list.length) return '';
+          const [shown, more] = cap(key, list);
+          return `<h3 class="fd-group">${name}</h3>${shown.map(row).join('')}${more > 0 ? `<button class="fd-more" data-more="${key}">더 보기 (${more}개 더)</button>` : ''}`;
+        };
+        listEl.innerHTML = (f === 'task' ? '' : sec('다가오는 일정', 'up', byLoc(H.up), evRow))
+          + (f === 'all' || f === 'task' ? sec('할 일', 'task', H.tasks, tkRow) : '')
+          + (f === 'task' ? '' : sec('지난 일정', 'past', byLoc(H.past), evRow));
+        for (const c of $$('.fd-chip', chipsEl)) c.onclick = () => { view.filter = c.dataset.f; draw(); };
+        for (const b of $$('[data-more]', listEl)) b.onclick = () => { view.expanded.add(b.dataset.more); draw(); };
+        for (const b of $$('[data-ev]', listEl)) b.onclick = () => {
+          const ds = b.dataset.date;
+          const inst = eventsOn(ds).find((x) => x.id === b.dataset.ev) || state.events.find((x) => x.id === b.dataset.ev);
+          setDate(ds); ui.tab = 'day'; localStorage.setItem(TAB_KEY, 'day');
+          closeSheet(); render();
+          setTimeout(() => openEventSheet(inst), 200);
+        };
+        for (const b of $$('[data-tk]', listEl)) b.onclick = () => { const t = findTask(state, b.dataset.tk); closeSheet(); setTimeout(() => openTaskSheet(t), 200); };
+      };
+      input.oninput = () => { view.q = input.value; view.filter = 'all'; view.expanded = new Set(); draw(); };
+      setTimeout(() => { if (sheetOpen && input.isConnected) input.focus(); }, 200);
+    });
+  }
+
   function renderDay() {
     const ds = ui.date;
     const cur = curRange();
@@ -2591,6 +2667,7 @@ ${ask}
   };
   const goToday = () => { setDate(todayStr()); render(); };
   $('#m-today').onclick = goToday;
+  $('#m-find').onclick = openSearch;
   $('#m-title').onclick = () => {
     if (ui.tab === 'day') openDatePicker();
     else if (ui.tab === 'month') openMonthPicker();

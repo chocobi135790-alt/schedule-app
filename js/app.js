@@ -3138,7 +3138,37 @@
     ];
   }
 
-  function paletteItems(q) {
+  /* ───────── 찾기: 다가오는 일정 · 할 일 · 지난 일정으로 묶고 날짜와 함께 ───────── */
+  function relDay(ds) {
+    const d = Math.round((parseYmd(ds) - parseYmd(todayStr())) / 86400000);
+    if (d === 0) return '오늘';
+    if (d === 1) return '내일';
+    if (d === 2) return '모레';
+    if (d === -1) return '어제';
+    const a = Math.abs(d), side = d > 0 ? '뒤' : '전';
+    if (a < 7) return `${a}일 ${side}`;
+    if (a < 35) return `${Math.round(a / 7)}주 ${side}`;
+    if (a < 365) return `${Math.round(a / 30)}달 ${side}`;
+    return `${Math.round(a / 365)}년 ${side}`;
+  }
+  const mdW = (ds) => { const d = parseYmd(ds); return `${d.getMonth() + 1}/${d.getDate()} (${WD_NAMES[d.getDay()]})`; };
+  function searchHits(query) {
+    const lower = query.trim().toLowerCase();
+    const today = todayStr();
+    const hit = (...xs) => xs.join(' ').toLowerCase().includes(lower);
+    const evs = state.events.filter((e) => hit(e.title, e.location, e.memo, propSearchText(e)))
+      .map((e) => { const nx = nextOccurrence(e); return { e, ds: nx || e.date, past: e.repeat ? !nx : (isMulti(e) ? e.endDate : e.date) < today }; });
+    const up = evs.filter((x) => !x.past).sort((a, b) => a.ds.localeCompare(b.ds) || (a.e.start || '').localeCompare(b.e.start || ''));
+    const past = evs.filter((x) => x.past).sort((a, b) => b.ds.localeCompare(a.ds));
+    const tasks = state.tasks.filter((t) => hit(t.title, t.memo, propSearchText(t)))
+      .sort((a, b) => (a.done - b.done) || (a.date || '9999').localeCompare(b.date || '9999'));
+    const locCount = {};
+    for (const x of evs) if (x.e.location) locCount[x.e.location] = (locCount[x.e.location] || 0) + 1;
+    const locs = Object.entries(locCount).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([l]) => l);
+    return { up, past, tasks, locs, total: evs.length + tasks.length };
+  }
+
+  function paletteItems(q, view = {}) {
     const query = q.trim();
     const lower = query.toLowerCase();
     const groups = [];
@@ -3149,6 +3179,8 @@
       return {
         label: e.title, color: e.color,
         hint: `${e.repeat ? `↻ ${K.repeatLabel(e.repeat, e.seriesDate || e.date)} · ` : ''}${formatDateKo(ds)} ${e.start ? e.start : '종일'}${e.location ? ` · ${e.location}` : ''}`,
+        date: { d: mdW(ds), rel: relDay(ds) },
+        sub: `${e.repeat ? '↻ ' : ''}${e.start ? `${e.start}${e.end ? `–${e.end}` : ''}` : '하루 종일'}${e.location ? ` · ${e.location}` : ''}`,
         run: () => { goDate(ds); openEventModal(inst); },
       };
     };
@@ -3180,36 +3212,49 @@
     }
     const move = r.hasDate ? [{ label: `${formatDateKo(r.date, true)}로 이동`, run: () => goDate(r.date) }] : [];
 
-    const hit = (...xs) => xs.join(' ').toLowerCase().includes(lower);
-    const evHits = state.events
-      .filter((e) => hit(e.title, e.location, e.memo, propSearchText(e)))
-      .map((e) => ({ e, ds: nextOccurrence(e) || e.date }))
-      .sort((a, b) => Math.abs(parseYmd(a.ds) - parseYmd(today)) - Math.abs(parseYmd(b.ds) - parseYmd(today)))
-      .slice(0, 8).map(({ e, ds }) => evItem(e, ds));
-    const taskHits = state.tasks
-      .filter((t) => hit(t.title, t.memo, propSearchText(t)))
-      .slice(0, 5).map((t) => ({
-        label: t.title, color: t.done ? '#adb5bd' : '#2f9e44',
-        hint: `할 일${t.date ? ` · ${formatDateKo(t.date)}` : ''}${t.done ? ' · 완료' : ''}`,
-        run: () => openTaskModal(findTask(state, t.id)),
-      }));
-    const cmdHits = commands().filter((c) => c.label.toLowerCase().includes(lower));
+    const H = searchHits(query);
+    const f = view.filter || 'all';
+    const loc = f.startsWith('loc:') ? f.slice(4) : null;
+    const expanded = view.expanded || new Set();
+    // 묶음마다 3개 (한 가지만 볼 때는 8개) + "더 보기"
+    const cap = (key, list, mk) => {
+      const n = expanded.has(key) ? list.length : f === 'all' ? 3 : 8;
+      const out = list.slice(0, n).map(mk);
+      if (list.length > n) out.push({ label: `더 보기 (${list.length - n}개 더)`, more: key, cls: 'more' });
+      return out;
+    };
+    const evMk = ({ e, ds }) => evItem(e, ds);
+    const byLoc = (xs) => (loc ? xs.filter((x) => x.e.location === loc) : xs);
+    const evUp = f === 'task' ? [] : cap('up', byLoc(H.up), evMk);
+    const evPast = f === 'task' ? [] : cap('past', byLoc(H.past), evMk);
+    const taskHits = f === 'all' || f === 'task' ? cap('task', H.tasks, (t) => ({
+      label: t.title, color: t.done ? '#adb5bd' : '#2f9e44',
+      hint: `할 일${t.date ? ` · ${formatDateKo(t.date)}` : ''}${t.done ? ' · 완료' : ''}`,
+      date: t.date ? { d: mdW(t.date), rel: relDay(t.date) } : { d: '—', rel: '' },
+      sub: t.done ? '끝냄' : '할 일',
+      run: () => openTaskModal(findTask(state, t.id)),
+    })) : [];
+    const cmdHits = f === 'all' ? commands().filter((c) => c.label.toLowerCase().includes(lower)) : [];
 
     // 날짜·시간이 있으면 "만들기"가 먼저, 아니면 검색 결과가 먼저
     if (r.hasDate || r.hasTime) {
       groups.push(['만들기', create], ['이동', move]);
-      groups.push(['일정', evHits], ['할 일', taskHits], ['명령', cmdHits]);
+      groups.push(['다가오는 일정', evUp], ['할 일', taskHits], ['지난 일정', evPast], ['명령', cmdHits]);
     } else {
-      groups.push(['일정', evHits], ['할 일', taskHits], ['명령', cmdHits], ['만들기', create]);
+      groups.push(['다가오는 일정', evUp], ['할 일', taskHits], ['지난 일정', evPast], ['명령', cmdHits], ['만들기', f === 'all' ? create : []]);
     }
+
     groups.push(['AI', [{ label: `AI에게 묻기: ${query}`, color: '#7048e8', run: () => window.ScheduleAI.open(query, true) }]]);
-    return groups.filter(([, items]) => items.length);
+    const outG = groups.filter(([, items]) => items.length);
+    outG.hits = H;
+    return outG;
   }
 
   function openPalette() {
     const root = $('#palette-root');
     root.innerHTML = `<div class="overlay"><div class="palette" role="dialog" aria-modal="true">
       <input type="text" placeholder="일정 검색, 날짜로 이동, 새 일정 입력, 명령…" aria-label="검색·명령">
+      <div class="pal-chips" hidden></div>
       <div class="pal-list"></div>
       <div class="pal-foot"><span><kbd>↑</kbd><kbd>↓</kbd> 선택</span><span><kbd>Enter</kbd> 실행</span><span><kbd>Esc</kbd> 닫기</span></div>
     </div></div>`;
@@ -3218,12 +3263,34 @@
     const input = $('input', root);
     const listEl = $('.pal-list', root);
     let flat = [], active = 0;
+    const view = { filter: 'all', expanded: new Set() };
+    const chipsEl = $('.pal-chips', root);
+    let chipKeys = [];
 
     const draw = () => {
-      const groups = paletteItems(input.value);
+      const groups = paletteItems(input.value, view);
+      const H = groups.hits;
+      // 거르기 칩: 찾은 게 있을 때만
+      if (H && H.total) {
+        const evN = H.up.length + H.past.length;
+        const chips = [['all', `전체 ${H.total}`], ['ev', `일정 ${evN}`], ['task', `할 일 ${H.tasks.length}`], ...H.locs.map((l) => [`loc:${l}`, `장소: ${l}`])]
+          .filter(([k]) => k === 'all' || (k === 'ev' ? evN : k === 'task' ? H.tasks.length : true));
+        if (!chips.some(([k]) => k === view.filter)) view.filter = 'all';
+        chipKeys = chips.map(([k]) => k);
+        chipsEl.innerHTML = chips.map(([k, l]) => `<button type="button" class="pal-chip ${view.filter === k ? 'on' : ''}" data-f="${esc(k)}">${esc(l)}</button>`).join('') + '<span class="pal-tabhint">Tab 다음 묶음</span>';
+        chipsEl.hidden = false;
+        for (const c of $$('.pal-chip', chipsEl)) c.onmousedown = (e) => { e.preventDefault(); view.filter = c.dataset.f; active = 0; draw(); input.focus(); };
+      } else { chipsEl.hidden = true; chipsEl.innerHTML = ''; chipKeys = []; }
       flat = [];
       listEl.innerHTML = groups.map(([name, items]) => `<div class="pal-group">${name}</div>` + items.map((it) => {
         const i = flat.push(it) - 1;
+        if (it.more) return `<div class="pal-item more ${i === active ? 'on' : ''}" data-i="${i}"><span class="lbl">${esc(it.label)}</span></div>`;
+        if (it.date) return `<div class="pal-item dated ${i === active ? 'on' : ''}" data-i="${i}">
+          <span class="pal-date"><b>${esc(it.date.d)}</b>${it.date.rel ? `<small>${esc(it.date.rel)}</small>` : ''}</span>
+          <span class="bar" style="${it.color ? `--c:${it.color}` : ''}"></span>
+          <span class="lbl"><b>${esc(it.label)}</b> <small>${esc(it.sub || '')}</small></span>
+          ${i === active ? '<span class="pal-enter">↵ 열기</span>' : ''}
+        </div>`;
         return `<div class="pal-item ${i === active ? 'on' : ''}" data-i="${i}">
           <span class="dot" style="${it.color ? `--c:${it.color}` : ''}"></span>
           <span class="lbl">${esc(it.label)}</span>${it.hint ? `<span class="hint">${esc(it.hint)}</span>` : ''}
@@ -3236,22 +3303,32 @@
     };
     const mark = () => {
       $$('.pal-item', listEl).forEach((el) => el.classList.toggle('on', +el.dataset.i === active));
+      for (const x of $$('.pal-enter', listEl)) x.remove();
+      const cur = $(`.pal-item.dated[data-i="${active}"]`, listEl);
+      if (cur) cur.insertAdjacentHTML('beforeend', '<span class="pal-enter">↵ 열기</span>');
       const on = $('.pal-item.on', listEl);
       if (on) on.scrollIntoView({ block: 'nearest' });
     };
     const runItem = (i) => {
       const it = flat[i];
       if (!it) return;
+      if (it.more) { view.expanded.add(it.more); draw(); input.focus(); return; }
       closePalette();
       it.run();
     };
 
-    input.oninput = () => { active = 0; draw(); };
+    input.oninput = () => { active = 0; view.filter = 'all'; view.expanded = new Set(); draw(); };
     input.onkeydown = (e) => {
       if (isComposing(e)) return;
       if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(active + 1, flat.length - 1); mark(); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(active - 1, 0); mark(); }
       else if (e.key === 'Enter') { e.preventDefault(); runItem(active); }
+      else if (e.key === 'Tab' && chipKeys.length) {
+        e.preventDefault();
+        const k = chipKeys.indexOf(view.filter);
+        view.filter = chipKeys[(k + (e.shiftKey ? chipKeys.length - 1 : 1)) % chipKeys.length];
+        active = 0; draw();
+      }
       else if (e.key === 'Escape') { e.preventDefault(); closePalette(); }
     };
     overlay.onmousedown = (e) => { if (e.target === overlay) closePalette(); };
