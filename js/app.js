@@ -907,7 +907,10 @@
   const rangeKo = (a, b) => (b && b > a ? `${formatDateKo(a)} ~ ${formatDateKo(b)}` : formatDateKo(a));
 
   // 입력 문장 해석 (설정 반영)
-  const parseText = (v, baseDate = ui.selectedDate) => P.parse(v, { baseDate, smallHourPm: state.settings.smallHour !== 'am' });
+  const parseText = (v, baseDate = ui.selectedDate, flipSmall = false) => {
+    const pm = state.settings.smallHour !== 'am';
+    return P.parse(v, { baseDate, smallHourPm: flipSmall ? !pm : pm });
+  };
 
   /* ───────── 렌더링 ───────── */
   function render() {
@@ -1167,12 +1170,29 @@
         if (chip) {
           e.stopPropagation();
           const inst = eventsOn(ds).find((x) => x.id === chip.dataset.id);
-          if (inst) openEventModal(inst);
+          if (inst) openPeek(inst, chip);
           return;
         }
         ui.selectedDate = ds; ui.tlScroll = null; render();
       };
-      cell.ondblclick = () => openEventModal({ date: ds }, true);
+      cell.ondblclick = (e) => {
+        const chip = e.target.closest('.cal-chip');
+        if (chip) {
+          e.stopPropagation();
+          closeFloating();
+          const inst = eventsOn(ds).find((x) => x.id === chip.dataset.id);
+          if (inst) openEventModal(inst);
+          return;
+        }
+        openEventModal({ date: ds }, true);
+      };
+      cell.oncontextmenu = (e) => {
+        const chip = e.target.closest('.cal-chip');
+        if (!chip) return;
+        e.preventDefault();
+        const inst = eventsOn(ds).find((x) => x.id === chip.dataset.id);
+        if (inst) openContextMenu(inst, e.clientX, e.clientY);
+      };
       const accepts = (e) => e.dataTransfer.types.includes('text/task') || e.dataTransfer.types.includes('text/event');
       cell.ondragover = (e) => { if (accepts(e)) { e.preventDefault(); cell.classList.add('drop'); } };
       cell.ondragleave = () => cell.classList.remove('drop');
@@ -1364,16 +1384,40 @@
           left = nc > 1 ? col * (100 - w) / (nc - 1) : 0;
         }
         const tip = `${e.title}\n${e.start}–${e.end}${e.location ? ` · ${e.location}` : ''}${e.repeat ? `\n↻ ${K.repeatLabel(e.repeat, e.seriesDate || e.date)}` : ''}`;
-        return `<div class="tl-ev ${n > 3 ? 'compact' : ''} ${stack ? 'stack' : ''}" title="${esc(tip)}" data-id="${e.id}" data-date="${ds}" style="--c:${e.color};top:${top}px;height:${h - 2}px;left:calc(${left}% + 2px);width:calc(${w}% - 4px)${stack ? `;z-index:${2 + col}` : ''}">
+        const pulse = ui.justAddedId && ui.justAddedId === e.id ? ' just-added' : '';
+        return `<div class="tl-ev ${n > 3 ? 'compact' : ''} ${stack ? 'stack' : ''}${pulse}" title="${esc(tip)}" data-id="${e.id}" data-date="${ds}" style="--c:${e.color};top:${top}px;height:${h - 2}px;left:calc(${left}% + 2px);width:calc(${w}% - 4px)${stack ? `;z-index:${2 + col}` : ''}">
           <div class="t">${e.repeat ? '<span class="rp" title="반복">↻</span>' : ''}${esc(e.title)}</div>
           <div class="m"><span class="ev-time">${esc(e.start)}–${esc(e.end)}</span>${e.location ? ` · ${esc(e.location)}` : ''}</div>
           ${h >= 62 ? `<div class="pc">${propChips(e)}</div>` : ''}
           <div class="resize" title="끌어서 길이 조절"></div>
         </div>`;
       }).join('');
-      return `<div class="tl-col ${ds === today ? 'is-today' : ''}" data-date="${ds}">${blocks}${ds === today && state.settings.nowLine ? `<div class="tl-now" style="top:${nowTop}px"></div>` : ''}</div>`;
+      // 하루 보기에서 1시간 이상 빈 시간대(08:00~22:00) 표시 — 누르면 바로 그 시간에 추가
+      let gaps = '';
+      if (n === 1) {
+        const timed = instances[ds].filter((e) => e.start && !isMulti(e))
+          .map((e) => [toMin(e.start), Math.max(toMin(e.end || e.start) || toMin(e.start) + 60, toMin(e.start) + 15)])
+          .sort((a, b) => a[0] - b[0]);
+        if (timed.length) {
+          const merged = [];
+          for (const [a, b] of timed) {
+            if (!merged.length || a > merged[merged.length - 1][1]) merged.push([a, b]);
+            else merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], b);
+          }
+          for (let i = 0; i < merged.length - 1; i++) {
+            const gStart = merged[i][1], gEnd = merged[i + 1][0], diff = gEnd - gStart;
+            if (diff >= 60 && gStart >= 7 * 60 && gEnd <= 22 * 60) {
+              const gh = Math.floor(diff / 60), gm = diff % 60;
+              const lbl = `${gh ? `${gh}시간` : ''}${gm ? ` ${gm}분` : ''} 여유`.trim();
+              gaps += `<button type="button" class="tl-gap" data-gap-s="${toHM(gStart)}" data-gap-e="${toHM(Math.min(gStart + 60, gEnd))}" style="top:${gStart / 60 * HOUR_PX}px;height:${diff / 60 * HOUR_PX}px" title="${toHM(gStart)}–${toHM(gEnd)} 빈 시간 (눌러서 일정 추가)"><span>＋ ${lbl}</span></button>`;
+            }
+          }
+        }
+      }
+      return `<div class="tl-col ${ds === today ? 'is-today' : ''}" data-date="${ds}">${gaps}${blocks}${ds === today && state.settings.nowLine ? `<div class="tl-now" style="top:${nowTop}px"></div>` : ''}</div>`;
     }).join('');
 
+    const hasAllday = dates.some((ds) => instances[ds].some((e) => !e.start || isMulti(e)));
     const alldayCols = dates.map((ds) => `<div class="ad-col" data-date="${ds}">${instances[ds].filter((e) => !e.start || isMulti(e))
       .map((e) => {
         const multi = isMulti(e);
@@ -1394,12 +1438,16 @@
     if (n === 1) {
       const { hol } = dayInfo(date);
       const rel = relOf(date);
-      title = `<h2>${formatDateKo(date)}</h2>${rel ? `<span class="sub">${rel}</span>` : ''}${hol ? `<span class="sub hol">${esc(hol)}</span>` : ''}`;
+      const totalMin = instances[date].filter((e) => e.start && !isMulti(e))
+        .reduce((acc, e) => acc + Math.max(0, (toMin(e.end) || (toMin(e.start) + 60)) - toMin(e.start)), 0);
+      const totalLbl = totalMin ? `총 ${Math.floor(totalMin / 60) ? `${Math.floor(totalMin / 60)}시간` : ''}${totalMin % 60 ? ` ${totalMin % 60}분` : ''}`.trim() : '';
+      title = `<h2>${formatDateKo(date)}</h2>${rel ? `<span class="sub">${rel}</span>` : ''}${hol ? `<span class="sub hol">${esc(hol)}</span>` : ''}${totalLbl ? `<span class="tl-total" title="오늘 예정된 일정 총 시간">${totalLbl}</span>` : ''}`;
     } else {
       const a = parseYmd(dates[0]), b = parseYmd(dates[n - 1]);
       title = `<h2>${a.getMonth() + 1}월 ${a.getDate()}일 – ${a.getMonth() === b.getMonth() ? '' : `${b.getMonth() + 1}월 `}${b.getDate()}일</h2>`;
     }
 
+    const routineSvg = `<svg class="ic-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>`;
     el.innerHTML = `
       <header class="panel-head">
         ${title}
@@ -1408,14 +1456,16 @@
             ${rangeButtons().map((r) => `<button data-range="${r.id}" class="${curRange.id === r.id ? 'on' : ''}" title="${esc(rangeDesc(r))}">${esc(r.name)}</button>`).join('')}<button class="seg-add" data-act="ranges" title="기간 고르기·만들기" aria-label="기간 고르기·만들기">＋</button>
           </div>
           <span class="s-select rng-pick" title="기간"><select data-rng-pick aria-label="기간">${(rangeButtons().some((r) => r.id === curRange.id) ? rangeButtons() : [curRange, ...rangeButtons()]).map((r) => `<option value="${esc(r.id)}" ${curRange.id === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}<option value="__more">＋ 기간 고르기·만들기…</option></select></span>
-          <button class="nav-btn" data-act="tpl" title="하루 루틴 넣기·만들기" aria-label="하루 루틴"><span class="lbl">루틴</span></button>
-          <button class="nav-btn" data-act="prev" title="이전 (←)">‹</button>
-          <button class="nav-btn" data-act="today">오늘</button>
-          <button class="nav-btn" data-act="next" title="다음 (→)">›</button>
+          <button class="nav-btn" data-act="tpl" title="하루 루틴 넣기·만들기" aria-label="하루 루틴">${routineSvg}<span class="lbl">루틴</span></button>
+          <span class="nav-group">
+            <button class="nav-btn" data-act="prev" title="이전 (←)">‹</button>
+            <button class="nav-btn" data-act="today">오늘</button>
+            <button class="nav-btn" data-act="next" title="다음 (→)">›</button>
+          </span>
         </div>
       </header>
       ${dayHeads}
-      <div class="allday" style="--n:${n}"><span class="label">종일</span>${alldayCols}</div>
+      <div class="allday-wrap${hasAllday ? '' : ' empty'}"><div class="allday" style="--n:${n}"><span class="label">종일</span>${alldayCols}</div></div>
       <div class="tl-scroll">
         <div class="tl-grid">${hours}<div class="tl-cols" style="--n:${n}">${cols}</div></div>
       </div>`;
@@ -1435,7 +1485,17 @@
     dwellFlip(el.querySelector('[data-act="next"]'));
     el.querySelector('[data-act="today"]').onclick = () => goDate(todayStr());
     for (const b of $$('.tl-day', el)) b.onclick = () => { ui.selectedDate = b.dataset.date; render(); };
-    for (const a of $$('.allday-ev', el)) a.onclick = () => openEventModal(getInst(a.dataset.date, a.dataset.id));
+    for (const a of $$('.allday-ev', el)) {
+      a.onclick = (e) => { e.stopPropagation(); openPeek(getInst(a.dataset.date, a.dataset.id), a); };
+      a.ondblclick = (e) => { e.stopPropagation(); closeFloating(); openEventModal(getInst(a.dataset.date, a.dataset.id)); };
+      a.oncontextmenu = (e) => { e.preventDefault(); openContextMenu(getInst(a.dataset.date, a.dataset.id), e.clientX, e.clientY); };
+    }
+    for (const g of $$('.tl-gap', el)) {
+      g.onclick = (e) => {
+        e.stopPropagation();
+        openEventModal({ date: g.closest('.tl-col').dataset.date, start: g.dataset.gapS, end: g.dataset.gapE }, true);
+      };
+    }
     for (const c of $$('.ad-col', el)) c.ondblclick = (e) => { if (e.target === c) openEventModal({ date: c.dataset.date, start: null, end: null }, true); };
 
     const scroll = $('.tl-scroll', el);
@@ -1540,6 +1600,17 @@
     // 일정 블록: 끌어서 시간·날짜 이동 (위아래 끝에 대면 저절로 넘어가고, 좌우 끝에 대고 있으면 이전·다음 기간으로,
     // 달력 칸에 놓으면 그 날 같은 시간으로), 아래 가장자리로 길이 조절, 클릭하면 편집
     for (const block of $$('.tl-ev', el)) {
+      block.ondblclick = (e) => {
+        e.stopPropagation();
+        closeFloating();
+        const ev = getInst(block.dataset.date, block.dataset.id);
+        if (ev) openEventModal(ev);
+      };
+      block.oncontextmenu = (e) => {
+        e.preventDefault();
+        const ev = getInst(block.dataset.date, block.dataset.id);
+        if (ev) openContextMenu(ev, e.clientX, e.clientY);
+      };
       block.onpointerdown = (e) => {
         if (e.button !== 0) return;
         const ev = getInst(block.dataset.date, block.dataset.id);
@@ -1739,9 +1810,9 @@
       document.body.classList.remove('tl-moving');
       endItemDrag();
     };
-    function onUp() {
+    function onUp(upEv) {
       cleanup();
-      if (!moved) { openEventModal(ev); return; }
+      if (!moved) { openPeek(ev, block); return; }
       if (drop === 'trash') { render(); deleteEventByDrag(ev); return; }
       if (drop === 'task') { eventToTask(ev); return; }
       if (drop === 'ai') { render(); window.ScheduleAI.attach('event', ev.id, ev.date); return; }
@@ -1752,6 +1823,12 @@
         changes = { date: drop.date };
       }
       if (!changes) { render(); if (!drop && pages) toast('옮기지 않았습니다'); return; }
+      // Alt+드래그: 이동 대신 복제
+      if ((e0 && e0.altKey) || (upEv && upEv.altKey)) {
+        duplicateEvent(ev, changes);
+        return;
+      }
+      markJustAdded(ev.id);
       const label = `${changes.date !== ev.date ? `${formatDateKo(changes.date)} ` : ''}${changes.start ? `${changes.start}–${changes.end}` : `${ev.start}–${ev.end}`}로 옮겼습니다`;
       if (ev.repeat) changeOccurrence(ev, 'one', changes, `${label} (이 날만)`);
       else mutate(label, (s) => { const x = findEvent(s, ev.id); if (x) Object.assign(x, changes); });
@@ -1895,10 +1972,165 @@
   }
 
   /* ───────── 빠른 입력 ───────── */
+  function markJustAdded(id) {
+    ui.justAddedId = id;
+    clearTimeout(ui._justTimer);
+    ui._justTimer = setTimeout(() => { ui.justAddedId = null; }, 900);
+  }
+
+  function duplicateEvent(ev, overrides = {}) {
+    if (!ev) return;
+    const newId = uid();
+    const copy = Object.assign(JSON.parse(JSON.stringify(ev)), overrides, { id: newId, repeat: null, exdates: [] });
+    delete copy.seriesDate;
+    markJustAdded(newId);
+    mutate(`"${copy.title}"을(를) 복제했습니다`, (s) => { s.events.push(copy); });
+  }
+
+  let floatingEl = null, floatingCleanup = null;
+  function closeFloating() {
+    if (floatingCleanup) { floatingCleanup(); floatingCleanup = null; }
+    if (floatingEl) { floatingEl.remove(); floatingEl = null; }
+  }
+
+  function placeFloating(box, x, y, preferRight) {
+    document.body.appendChild(box);
+    const r = box.getBoundingClientRect();
+    const vw = window.innerWidth, vh = window.innerHeight;
+    let left = preferRight ? x + 10 : x;
+    if (left + r.width > vw - 12) left = Math.max(12, x - r.width - 10);
+    let top = y;
+    if (top + r.height > vh - 12) top = Math.max(12, vh - r.height - 12);
+    box.style.left = `${Math.max(12, left)}px`;
+    box.style.top = `${Math.max(12, top)}px`;
+  }
+
+  function openPeek(ev, anchorEl) {
+    if (!ev) return;
+    closeFloating();
+    const box = document.createElement('div');
+    box.className = 'peek-pop';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-label', ev.title);
+    const when = ev.start ? `${rangeKo(ev.date, ev.endDate)} · ${ev.start}–${ev.end}` : `${rangeKo(ev.date, ev.endDate)} · 종일`;
+    const q = encodeURIComponent(ev.location || ev.title);
+    box.innerHTML = `
+      <div class="peek-top">
+        <span class="peek-bar" style="--c:${ev.color}"></span>
+        <div class="peek-title">${esc(ev.title)}</div>
+        <button type="button" class="peek-close" aria-label="닫기">×</button>
+      </div>
+      <div class="peek-meta">
+        <div class="row">🕒 ${esc(when)}</div>
+        ${ev.location ? `<div class="row">📍 ${esc(ev.location)}</div>` : ''}
+        ${ev.repeat ? `<div class="row">↻ ${esc(K.repeatLabel(ev.repeat, ev.seriesDate || ev.date))}</div>` : ''}
+      </div>
+      ${ev.memo ? `<div class="peek-notes">${esc(ev.memo)}</div>` : ''}
+      <div class="peek-links">
+        ${ev.location ? `<a href="https://map.naver.com/p/search/${q}" target="_blank" rel="noopener">네이버 지도</a><a href="https://map.kakao.com/?q=${q}" target="_blank" rel="noopener">카카오맵</a>` : ''}
+        <a href="https://search.naver.com/search.naver?query=${q}" target="_blank" rel="noopener">네이버 검색</a>
+        <button type="button" data-act="ai">AI에게 묻기</button>
+      </div>
+      <div class="peek-colors" title="색 빠르게 바꾸기">${COLORS.map((c) => `<button type="button" data-c="${c}" class="${c === ev.color ? 'on' : ''}" style="--c:${c}" aria-label="색 선택"></button>`).join('')}</div>
+      <div class="peek-foot">
+        <button type="button" class="btn sm danger" data-act="del">삭제</button>
+        <button type="button" class="btn sm ghost" data-act="dup">복제</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn sm primary" data-act="edit">편집</button>
+      </div>`;
+    const rect = anchorEl ? anchorEl.getBoundingClientRect() : { right: window.innerWidth / 2, top: 120 };
+    placeFloating(box, rect.right, rect.top, true);
+    floatingEl = box;
+
+    box.querySelector('.peek-close').onclick = closeFloating;
+    box.querySelector('[data-act="edit"]').onclick = () => { closeFloating(); openEventModal(ev); };
+    box.querySelector('[data-act="dup"]').onclick = () => { closeFloating(); duplicateEvent(ev); };
+    box.querySelector('[data-act="del"]').onclick = () => { closeFloating(); deleteEventByDrag(ev); };
+    box.querySelector('[data-act="ai"]').onclick = () => { closeFloating(); if (window.ScheduleAI) { window.ScheduleAI.open(); window.ScheduleAI.attach('event', ev.id, ev.date); } };
+    for (const cb of $$('.peek-colors button', box)) {
+      cb.onclick = () => {
+        const c = cb.dataset.c;
+        closeFloating();
+        if (ev.repeat) changeOccurrence(ev, 'all', { color: c }, '일정 색을 바꿨습니다');
+        else mutate('일정 색을 바꿨습니다', (s) => { const x = findEvent(s, ev.id); if (x) x.color = c; });
+      };
+    }
+
+    const onDown = (e) => { if (!box.contains(e.target)) closeFloating(); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); closeFloating(); }
+      else if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+        e.preventDefault(); closeFloating(); deleteEventByDrag(ev);
+      } else if (e.key === 'Enter' || e.key === 'e' || e.key === 'E') {
+        if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+        e.preventDefault(); closeFloating(); openEventModal(ev);
+      }
+    };
+    setTimeout(() => {
+      window.addEventListener('pointerdown', onDown, true);
+      window.addEventListener('keydown', onKey, true);
+    }, 0);
+    floatingCleanup = () => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }
+
+  function openContextMenu(ev, x, y) {
+    if (!ev) return;
+    closeFloating();
+    const box = document.createElement('div');
+    box.className = 'ctx-menu';
+    box.setAttribute('role', 'menu');
+    box.innerHTML = `
+      <button type="button" data-act="edit">편집</button>
+      <button type="button" data-act="dup">복제</button>
+      <button type="button" data-act="tomorrow">내일로 옮기기</button>
+      <button type="button" data-act="ai">AI에게 물어보기</button>
+      <div class="ctx-sep"></div>
+      <div class="ctx-colors">${COLORS.map((c) => `<button type="button" data-c="${c}" style="--c:${c}" aria-label="색 선택"></button>`).join('')}</div>
+      <div class="ctx-sep"></div>
+      <button type="button" class="danger" data-act="del">삭제</button>`;
+    placeFloating(box, x, y, false);
+    floatingEl = box;
+
+    box.querySelector('[data-act="edit"]').onclick = () => { closeFloating(); openEventModal(ev); };
+    box.querySelector('[data-act="dup"]').onclick = () => { closeFloating(); duplicateEvent(ev); };
+    box.querySelector('[data-act="tomorrow"]').onclick = () => { closeFloating(); moveEventByDays(ev.id, ev.date, 1); };
+    box.querySelector('[data-act="ai"]').onclick = () => { closeFloating(); if (window.ScheduleAI) { window.ScheduleAI.open(); window.ScheduleAI.attach('event', ev.id, ev.date); } };
+    box.querySelector('[data-act="del"]').onclick = () => { closeFloating(); deleteEventByDrag(ev); };
+    for (const cb of $$('.ctx-colors button', box)) {
+      cb.onclick = () => {
+        const c = cb.dataset.c;
+        closeFloating();
+        if (ev.repeat) changeOccurrence(ev, 'all', { color: c }, '일정 색을 바꿨습니다');
+        else mutate('일정 색을 바꿨습니다', (s) => { const x = findEvent(s, ev.id); if (x) x.color = c; });
+      };
+    }
+
+    const onDown = (e) => { if (!box.contains(e.target)) closeFloating(); };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); closeFloating(); } };
+    setTimeout(() => {
+      window.addEventListener('pointerdown', onDown, true);
+      window.addEventListener('keydown', onKey, true);
+    }, 0);
+    floatingCleanup = () => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }
+
   function describeParse(r) {
     const chips = [];
     if (r.date) chips.push(`<span class="qp-chip"><b>날짜</b>${esc(r.type === 'event' ? rangeKo(r.date, r.endDate) : formatDateKo(r.date))}</span>`);
-    if (r.type === 'event') chips.push(`<span class="qp-chip"><b>시간</b>${r.start ? `${r.start}–${r.end}` : '종일'}</span>`);
+    if (r.type === 'event') {
+      chips.push(`<span class="qp-chip"><b>시간</b>${r.start ? `${r.start}–${r.end}` : '종일'}</span>`);
+      if (r.ambiguousHour && r.start) {
+        const isPm = toMin(r.start) >= 12 * 60;
+        chips.push(`<button type="button" class="qp-flip" id="qp-flip" title="오전/오후 바꾸기">${isPm ? '오후 ⇄ 오전' : '오전 ⇄ 오후'}</button>`);
+      }
+    }
     if (r.location) chips.push(`<span class="qp-chip"><b>장소</b>${esc(r.location)}</span>`);
     if (r.repeat) chips.push(`<span class="qp-chip"><b>반복</b>${esc(K.repeatLabel(r.repeat, r.date || todayStr()))}</span>`);
     return chips.join('');
@@ -1906,7 +2138,7 @@
 
   function quickParse() {
     const v = $('#quick').value;
-    const r = parseText(v);
+    const r = parseText(v, ui.selectedDate, !!ui.quickFlip);
     if (ui.quickType && ui.quickType !== r.type) {
       r.type = ui.quickType;
       if (r.type === 'event' && !r.date) r.date = ui.selectedDate;
@@ -1917,7 +2149,7 @@
   function updateQuickPreview() {
     const input = $('#quick');
     const box = $('#quick-preview');
-    if (!input.value.trim()) { box.hidden = true; ui.quickType = null; return; }
+    if (!input.value.trim()) { box.hidden = true; ui.quickType = null; ui.quickFlip = false; return; }
     const r = quickParse();
     box.innerHTML = `
       <div class="qp-row">
@@ -1932,6 +2164,12 @@
       ui.quickType = r.type === 'event' ? 'task' : 'event';
       updateQuickPreview();
     };
+    const flipBtn = $('#qp-flip');
+    if (flipBtn) flipBtn.onmousedown = (e) => {
+      e.preventDefault();
+      ui.quickFlip = !ui.quickFlip;
+      updateQuickPreview();
+    };
   }
 
   function addFromParse(r, raw) {
@@ -1942,8 +2180,10 @@
         (s) => s.tasks.push({ id: uid(), title, done: false, date, memo: '', props: {}, repeat: r.repeat || null }));
     } else {
       const date = r.date || ui.selectedDate;
+      const newId = uid();
+      markJustAdded(newId);
       mutate(`${rangeKo(date, r.endDate)}에 "${title}" 추가`, (s) => s.events.push({
-        id: uid(), title, date, endDate: r.endDate || null, start: r.start, end: r.end, location: r.location || '', color: COLORS[0], memo: '',
+        id: newId, title, date, endDate: r.endDate || null, start: r.start, end: r.end, location: r.location || '', color: COLORS[0], memo: '',
         props: {}, repeat: r.repeat || null, exdates: [],
       }));
       if (!timelineDates().includes(date) || date.slice(0, 7) !== ui.viewMonth) {
@@ -2112,6 +2352,16 @@
         <label class="field tfield"><span>시작</span><input type="time" name="start" step="300" value="${esc(d.start || '09:00')}"></label>
         <label class="field tfield"><span>끝</span><input type="time" name="end" step="300" value="${esc(d.end || '10:00')}"></label>
       </div>
+      <div class="qchips" style="margin:-6px 0 10px">
+        <button type="button" class="qchip" data-qday="0">오늘</button>
+        <button type="button" class="qchip" data-qday="1">내일</button>
+        <button type="button" class="qchip" data-qday="7">다음 주</button>
+        <span style="width:6px"></span>
+        <button type="button" class="qchip" data-qdur="30">30분</button>
+        <button type="button" class="qchip" data-qdur="60">1시간</button>
+        <button type="button" class="qchip" data-qdur="90">1시간 30분</button>
+        <button type="button" class="qchip" data-qdur="120">2시간</button>
+      </div>
       <div class="check-row">
         <label class="check"><input type="checkbox" name="allday" ${allDay ? 'checked' : ''}> 종일</label>
         <label class="check"><input type="checkbox" name="multi" ${isMulti(d) ? 'checked' : ''}> 여러 날</label>
@@ -2147,6 +2397,16 @@
         <button type="button" class="btn primary" data-act="save">저장</button>
       </div>`, (m) => {
       const f = (n) => $(`[name="${n}"]`, m);
+      for (const b of $$('[data-qday]', m)) {
+        b.onclick = () => { f('date').value = shiftYmd(todayStr(), +b.dataset.qday); f('date').dispatchEvent(new Event('change')); };
+      }
+      for (const b of $$('[data-qdur]', m)) {
+        b.onclick = () => {
+          f('allday').checked = false; syncAllDay();
+          const st = toMin(f('start').value || '09:00') || 9 * 60;
+          f('end').value = toHM(Math.min(st + (+b.dataset.qdur), 24 * 60 - 1));
+        };
+      }
       const syncAllDay = () => $$('.tfield', m).forEach((x) => { x.style.opacity = f('allday').checked ? .35 : 1; x.querySelector('input').disabled = f('allday').checked; });
       f('allday').onchange = syncAllDay;
       const syncMulti = () => {

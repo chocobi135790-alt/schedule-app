@@ -634,7 +634,7 @@
     const MIN_EV = multi ? 44 : 96;
     const colBlocks = (p) => layoutColumns(p.evs.filter((e) => e.start && !isMulti(e))).map(({ e, s, en, col, cols }) => {
       let w = 100 / cols, left = col * w, stack = false;
-      if (cols > 1 && width / cols < MIN_EV) {
+      if (!multi && cols > 1 && width / cols < MIN_EV) {
         stack = true;
         w = Math.min(100, Math.max(MIN_EV, width * 0.62) / width * 100);
         left = col * (100 - w) / (cols - 1);
@@ -645,15 +645,40 @@
         <small>${esc(e.start)}${multi ? '' : `–${esc(e.end || '')}${e.location ? ` · ${esc(e.location)}` : ''}`}</small>
       </button>`;
     }).join('');
+    // 하루 보기: 1시간 이상 빈 시간대 표시 (누르면 바로 새 일정) + 하루 총 일정 시간
+    let gapsHtml = '';
+    let totalLbl = '';
+    if (!multi) {
+      const timed = per[0].evs.filter((e) => e.start && !isMulti(e))
+        .map((e) => [toMin(e.start), Math.max(toMin(e.end || e.start) || toMin(e.start) + 60, toMin(e.start) + 15)])
+        .sort((a, b) => a[0] - b[0]);
+      const totalMin = timed.reduce((acc, [a, b]) => acc + Math.max(0, b - a), 0);
+      if (totalMin) totalLbl = `총 ${Math.floor(totalMin / 60) ? `${Math.floor(totalMin / 60)}시간` : ''}${totalMin % 60 ? ` ${totalMin % 60}분` : ''}`.trim();
+      if (timed.length) {
+        const merged = [];
+        for (const [a, b] of timed) {
+          if (!merged.length || a > merged[merged.length - 1][1]) merged.push([a, b]);
+          else merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], b);
+        }
+        for (let i = 0; i < merged.length - 1; i++) {
+          const gStart = merged[i][1], gEnd = merged[i + 1][0], diff = gEnd - gStart;
+          if (diff >= 60 && gStart >= 7 * 60 && gEnd <= 22 * 60) {
+            const gh = Math.floor(diff / 60), gm = diff % 60;
+            const lbl = `${gh ? `${gh}시간` : ''}${gm ? ` ${gm}분` : ''} 여유`.trim();
+            gapsHtml += `<button type="button" class="m-gap" data-gap-s="${toHM(gStart)}" data-gap-e="${toHM(Math.min(gStart + 60, gEnd))}" style="top:${gStart / 60 * HOUR}px;height:${diff / 60 * HOUR}px"><span>＋ ${lbl}</span></button>`;
+          }
+        }
+      }
+    }
     let hours = '';
     for (let hh = 0; hh < 24; hh++) hours += `<div class="d-hour" style="top:${hh * HOUR}px"><span>${hh === 0 ? '' : `${pad(hh)}:00`}</span></div>`;
     const now = new Date();
     const nowLineFor = (d) => (d === today && state.settings.nowLine ? `<div class="d-now" style="top:${(now.getHours() * 60 + now.getMinutes()) / 60 * HOUR}px"></div>` : '');
     const colsHtml = multi
       ? per.map((p) => `<div class="d-col ${p.d === today ? 'today' : ''}" data-date="${p.d}">${colBlocks(p)}${nowLineFor(p.d)}</div>`).join('')
-      : `${colBlocks(per[0])}${nowLineFor(ds)}`;
+      : `${gapsHtml}${colBlocks(per[0])}${nowLineFor(ds)}`;
     const btns = rangeButtons();
-    const rangeBar = `<div class="d-range">${btns.map((r) => `<button data-range="${r.id}" class="${cur.id === r.id ? 'on' : ''}">${esc(r.name)}</button>`).join('')}<button class="rng-add" data-act="ranges" aria-label="기간 고르기·만들기">＋</button><span class="d-rsp"></span>${hol ? `<span class="hol">${esc(hol)}</span>` : ''}${lunar ? `<span class="lunar">음력 ${lunar}</span>` : ''}${tcount ? `<button class="task-chip" data-goto-tasks>☑ 할 일 ${tcount}</button>` : ''}</div>`;
+    const rangeBar = `<div class="d-range">${btns.map((r) => `<button data-range="${r.id}" class="${cur.id === r.id ? 'on' : ''}">${esc(r.name)}</button>`).join('')}<button class="rng-add" data-act="ranges" aria-label="기간 고르기·만들기">＋</button><span class="d-rsp"></span>${totalLbl ? `<span class="m-total">${totalLbl}</span>` : ''}${hol ? `<span class="hol">${esc(hol)}</span>` : ''}${lunar ? `<span class="lunar">음력 ${lunar}</span>` : ''}${tcount ? `<button class="task-chip" data-goto-tasks>☑ 할 일 ${tcount}</button>` : ''}</div>`;
     const dheads = multi ? `<div class="d-dheads" style="--n:${dates.length}">${dates.map((d) => {
       const x = parseYmd(d);
       return `<button class="d-dh ${d === today ? 'today' : ''} ${x.getDay() === 0 || holidayOf(d) ? 'sun' : x.getDay() === 6 ? 'sat' : ''}" data-dh="${d}"><b>${x.getDate()}</b><small>${WD_NAMES[x.getDay()]}</small></button>`;
@@ -693,6 +718,9 @@
     for (const b of $$('[data-range]', main)) b.onclick = () => setRange(b.dataset.range);
     $('[data-act="ranges"]', main).onclick = () => openRangesSheet();
     for (const b of $$('[data-dh]', main)) b.onclick = () => { setDate(b.dataset.dh); setRange('d1'); };
+    for (const g of $$('.m-gap', main)) g.onclick = (e) => { e.stopPropagation(); openEventSheet({ date: ds, start: g.dataset.gapS, end: g.dataset.gapE }, true); };
+    document.body.classList.remove('m-scrolled');
+    main.onscroll = () => { document.body.classList.toggle('m-scrolled', ui.tab === 'day' && main.scrollTop > 48 && multi); };
     bindWeekSwipe($('.ws-viewport', main));
     for (const b of $$('.d-ev, .ad-chip', main)) {
       const inst = eventsOn(b.dataset.date || ds).find((x) => x.id === b.dataset.id);
@@ -1030,12 +1058,15 @@
       const subs = t.subs || [];
       const sd = subs.filter((x) => x.done).length;
       const dateCls = !t.date ? 'none' : t.date < today && !t.done ? 'late' : t.date === today ? 'now' : '';
-      return `<div class="tk ${t.done ? 'done' : ''}" data-id="${t.id}">
-        <button class="chk" aria-label="${t.done ? '완료 취소' : '완료'}">${t.done ? '✓' : ''}</button>
-        <div class="tk-body">
-          <button class="tk-date ${dateCls}" data-date-of="${t.id}" aria-label="날짜 바꾸기">📅 ${t.date ? esc(whenText(t.date)) : '날짜 정하기'}</button>
-          <div class="tk-title">${esc(t.title)}</div>
-          <div class="tk-meta">${t.repeat ? `<span>↻ ${esc(K.repeatLabel(t.repeat, t.date || today))}</span>` : ''}${subs.length ? `<span>☰ ${sd}/${subs.length}</span>` : ''}${t.memo ? '<span>메모</span>' : ''}</div>
+      return `<div class="tk-wrap" data-wrap="${t.id}">
+        <div class="tk-bg"><span class="l">${t.done ? '↩ 되돌리기' : '✓ 완료'}</span><span class="r">내일로 →</span></div>
+        <div class="tk ${t.done ? 'done' : ''}" data-id="${t.id}">
+          <button class="chk" aria-label="${t.done ? '완료 취소' : '완료'}">${t.done ? '✓' : ''}</button>
+          <div class="tk-body">
+            <button class="tk-date ${dateCls}" data-date-of="${t.id}" aria-label="날짜 바꾸기">📅 ${t.date ? esc(whenText(t.date)) : '날짜 정하기'}</button>
+            <div class="tk-title">${esc(t.title)}</div>
+            <div class="tk-meta">${t.repeat ? `<span>↻ ${esc(K.repeatLabel(t.repeat, t.date || today))}</span>` : ''}${subs.length ? `<span>☰ ${sd}/${subs.length}</span>` : ''}${t.memo ? '<span>메모</span>' : ''}</div>
+          </div>
         </div>
       </div>`;
     };
@@ -1067,6 +1098,46 @@
         }
         openTaskSheet(t);
       };
+      // 할 일 좌우 스와이프: 오른쪽 = 완료/취소, 왼쪽 = 내일로 미루기
+      const wrap = r.closest('.tk-wrap');
+      if (wrap) {
+        let sx = 0, sy = 0, dx = 0, locked = false, active = false;
+        r.addEventListener('touchstart', (e) => {
+          if (e.touches.length !== 1) return;
+          sx = e.touches[0].clientX; sy = e.touches[0].clientY; dx = 0; locked = false; active = true;
+        }, { passive: true });
+        r.addEventListener('touchmove', (e) => {
+          if (!active) return;
+          const mx = e.touches[0].clientX - sx, my = e.touches[0].clientY - sy;
+          if (!locked) {
+            if (Math.abs(my) > Math.abs(mx) && Math.abs(my) > 10) { active = false; return; }
+            if (Math.abs(mx) > 14) { locked = true; wrap.classList.add('swiping'); }
+            else return;
+          }
+          dx = Math.max(-110, Math.min(110, mx));
+          r.style.transform = `translateX(${dx}px)`;
+          wrap.classList.toggle('sw-r', dx > 24);
+          wrap.classList.toggle('sw-l', dx < -24);
+        }, { passive: true });
+        const endSwipe = () => {
+          if (!active && !locked) return;
+          active = false;
+          wrap.classList.remove('swiping', 'sw-r', 'sw-l');
+          r.style.transform = '';
+          const t = findTask(state, r.dataset.id);
+          if (!t || !locked) return;
+          if (dx > 72) {
+            if (navigator.vibrate) navigator.vibrate(10);
+            toggleTask(t.id, !t.done);
+          } else if (dx < -72) {
+            if (navigator.vibrate) navigator.vibrate(10);
+            const tmr = shiftYmd(todayStr(), 1);
+            mutate(`"${t.title}" → 내일로 미뤘어요`, (s) => { const x = findTask(s, t.id); if (x) x.date = tmr; });
+          }
+        };
+        r.addEventListener('touchend', endSwipe);
+        r.addEventListener('touchcancel', endSwipe);
+      }
     }
   }
 
@@ -1519,6 +1590,12 @@ ${ask}
       ${back ? `${step2}<div class="ai-result"></div><details class="adv"><summary>다시 물어보기</summary>${step1}</details>` : `${step1}${step2}<div class="ai-result"></div>`}`, (m) => {
       bindKind(m, () => date, () => f('ask').value);
       const f = (n) => $(`[name="${n}"]`, m);
+      for (const b of $$('[data-qday]', m)) b.onclick = () => { f('date').value = shiftYmd(todayStr(), +b.dataset.qday); refresh(); };
+      for (const b of $$('[data-qdur]', m)) b.onclick = () => {
+        if (mode === 'allday') setMode('time');
+        const st = toMin(f('start').value || '09:00') || 9 * 60;
+        f('end').value = toHM(Math.min(st + (+b.dataset.qdur), 23 * 60 + 59));
+      };
       const askBtn = $('[data-act="ask"]', m);
       const label = () => { askBtn.textContent = app === 'direct' ? '⚡ 바로 물어보기' : `① ${aiName(app)} 열어서 물어보기`; };
       label();
@@ -1663,6 +1740,14 @@ ${ask}
       <div class="seg mode-seg">${MODES.map(([k, l]) => `<button type="button" data-mode="${k}">${l}</button>`).join('')}</div>
       <div class="f-row"><label><span class="date-lbl">날짜</span> <input type="date" name="date" value="${ev.date || ui.date}"></label>
         <label class="end-date" hidden>끝나는 날 <input type="date" name="endDate" value="${ev.endDate || shiftYmd(ev.date || ui.date, 1)}"></label></div>
+      <div class="qchips">
+        <button type="button" class="qchip" data-qday="0">오늘</button>
+        <button type="button" class="qchip" data-qday="1">내일</button>
+        <button type="button" class="qchip" data-qday="7">다음 주</button>
+        <button type="button" class="qchip" data-qdur="30">30분</button>
+        <button type="button" class="qchip" data-qdur="60">1시간</button>
+        <button type="button" class="qchip" data-qdur="120">2시간</button>
+      </div>
       <label class="row multi-time" hidden><input type="checkbox" name="multiTime" ${multi && ev.start ? 'checked' : ''}> 시작·끝 시각도 정하기</label>
       <div class="f-row times" hidden><label>시작 <input type="time" name="start" value="${ev.start || '09:00'}" step="300"></label>
         <label>끝 <input type="time" name="end" value="${ev.end || '10:00'}" step="300"></label></div>
@@ -1680,6 +1765,12 @@ ${ask}
         <button class="btn primary" data-act="save">저장</button>
       </div>`, (m) => {
       const f = (n) => $(`[name="${n}"]`, m);
+      for (const b of $$('[data-qday]', m)) b.onclick = () => { f('date').value = shiftYmd(todayStr(), +b.dataset.qday); refresh(); };
+      for (const b of $$('[data-qdur]', m)) b.onclick = () => {
+        if (mode === 'allday') setMode('time');
+        const st = toMin(f('start').value || '09:00') || 9 * 60;
+        f('end').value = toHM(Math.min(st + (+b.dataset.qdur), 23 * 60 + 59));
+      };
       let pick = color;
       colorRow($('.colors', m), color, (c) => { pick = c; });
       // 시간 정하기 / 하루 종일 / 며칠 동안
@@ -1792,6 +1883,12 @@ ${ask}
         <button class="btn primary" data-act="save">저장</button>
       </div>`, (m) => {
       const f = (n) => $(`[name="${n}"]`, m);
+      for (const b of $$('[data-qday]', m)) b.onclick = () => { f('date').value = shiftYmd(todayStr(), +b.dataset.qday); refresh(); };
+      for (const b of $$('[data-qdur]', m)) b.onclick = () => {
+        if (mode === 'allday') setMode('time');
+        const st = toMin(f('start').value || '09:00') || 9 * 60;
+        f('end').value = toHM(Math.min(st + (+b.dataset.qdur), 23 * 60 + 59));
+      };
       if (isNew) bindKind(m, () => f('date').value, () => f('title').value);
       const saveT = $('[data-act="save"]', m);
       const syncT = () => { saveT.classList.toggle('off', !f('title').value.trim()); };
@@ -1831,7 +1928,8 @@ ${ask}
   /* ───────── 빠른 입력 ───────── */
   const quickIn = $('#m-quick-in');
   const parseText = (v) => {
-    const r = P.parse(v, { baseDate: ui.date, smallHourPm: state.settings.smallHour !== 'am' });
+    const pm = state.settings.smallHour !== 'am';
+    const r = P.parse(v, { baseDate: ui.date, smallHourPm: ui.quickFlip ? !pm : pm });
     if (ui.tab === 'tasks' && r.type !== 'task') { r.type = 'task'; if (!r.hasDate) r.date = null; }
     // 오늘·달력 화면에서는 "할일:"로 시작하지 않으면 + 버튼과 같이 보고 있는 날짜의 일정
     else if (ui.tab !== 'tasks' && r.type === 'task' && !r.forcedType) { r.type = 'event'; r.date = r.date || ui.date; }
@@ -1840,13 +1938,19 @@ ${ask}
   function updateQuickPreview() {
     const box = $('#m-quick-preview');
     const v = quickIn.value.trim();
-    if (!v) { box.hidden = true; return; }
+    if (!v) { box.hidden = true; ui.quickFlip = false; return; }
     const r = parseText(v);
     const has = (part) => (r.spans || []).some((x) => x.part === part);
     const ign = (part) => (has(part) ? `<button type="button" class="qp-x" data-ign="${part}" aria-label="이 말은 날짜·시간으로 읽지 않기">×</button>` : '');
     const chips = [`<span class="qp ${r.type}">${r.type === 'task' ? '할 일' : '일정'}</span>`];
     if (r.date) chips.push(`<span class="qpc">${esc(r.endDate ? `${shortDate(r.date)}~${shortDate(r.endDate)}` : `${shortDate(r.date)} ${relKo(r.date)}`)}${ign('date')}</span>`);
-    if (r.type === 'event') chips.push(`<span class="qpc">${r.start ? `${r.start}–${r.end}` : '하루 종일'}${r.start ? ign('time') : ''}</span>`);
+    if (r.type === 'event') {
+      chips.push(`<span class="qpc">${r.start ? `${r.start}–${r.end}` : '하루 종일'}${r.start ? ign('time') : ''}</span>`);
+      if (r.ambiguousHour && r.start) {
+        const isPm = toMin(r.start) >= 12 * 60;
+        chips.push(`<button type="button" class="qp-flip" data-qflip>${isPm ? '오후 ⇄ 오전' : '오전 ⇄ 오후'}</button>`);
+      }
+    }
     if (r.location) chips.push(`<span class="qpc">@${esc(r.location)}${ign('location')}</span>`);
     if (r.repeat) chips.push(`<span class="qpc">↻ ${esc(K.repeatLabel(r.repeat, r.date || todayStr()))}${ign('repeat')}</span>`);
     chips.push(`<b>${esc(r.title || v)}</b>`);
@@ -1860,6 +1964,11 @@ ${ask}
     box.innerHTML = chips.join('');
     box.hidden = false;
     box.classList.toggle('draggable', ui.tab !== 'tasks');
+    const qf = $('[data-qflip]', box);
+    if (qf) {
+      qf.onpointerdown = (e) => e.stopPropagation();
+      qf.onclick = (e) => { e.stopPropagation(); ui.quickFlip = !ui.quickFlip; updateQuickPreview(); };
+    }
     // 잘못 읽은 말: 따옴표로 감싸 제목에 그대로 남김 (예: "3시 기상" 챌린지)
     for (const b of $$('[data-ign]', box)) {
       b.onpointerdown = (e) => e.stopPropagation();

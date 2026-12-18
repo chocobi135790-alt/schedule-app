@@ -103,12 +103,15 @@
 
     // 따옴표 안의 말은 날짜·시간으로 읽지 않고 그대로 둠 (예: "3시 기상" 처럼 제목에 숫자를 남길 때)
     const quoted = [];
+    const KO_H = { '열두': 12, '열한': 11, '열': 10, '아홉': 9, '여덟': 8, '일곱': 7, '여섯': 6, '다섯': 5, '네': 4, '세': 3, '두': 2, '한': 1 };
     let text = ' ' + String(input || '').replace(/\s+/g, ' ').trim()
-      .replace(/["“”'‘’]([^"“”'‘’]+)["“”'‘’]/g, (m, inner) => { quoted.push(inner); return '\u0001' + String.fromCharCode(0xE000 + quoted.length - 1) + '\u0001'; }) + ' ';
+      .replace(/["“”'‘’]([^"“”'‘’]+)["“”'‘’]/g, (m, inner) => { quoted.push(inner); return '\u0001' + String.fromCharCode(0xE000 + quoted.length - 1) + '\u0001'; })
+      // 고유어 시각(세시, 열한시 반 등)을 숫자로 정규화 (단, "한시간" 등 소요시간은 제외)
+      .replace(/(^|\s)(오전|오후|아침|점심|저녁|밤|새벽)?\s*(열두|열한|열|아홉|여덟|일곱|여섯|다섯|네|세|두|한)\s*시(?!간)/g, (m, sp, per, w) => `${sp}${per ? per + ' ' : ''}${KO_H[w]}시`) + ' ';
     const unquote = (str) => str.replace(/\u0001([\uE000-\uF8FF])\u0001/g, (m, c) => quoted[c.charCodeAt(0) - 0xE000]);
     const out = {
       type: null, title: '', date: null, start: null, end: null,
-      location: '', hasDate: false, hasTime: false, forcedType: false, repeat: null, endDate: null, spans: [],
+      location: '', hasDate: false, hasTime: false, forcedType: false, repeat: null, endDate: null, spans: [], ambiguousHour: false,
     };
     let part = 'type';
     const K = opts.korean || (typeof self !== 'undefined' && self.Korean) || null;
@@ -205,29 +208,29 @@
         if (!e) return false;
         date = s; endDate = e;
       }],
-      [/(?<!\d)(\d{4})[-./](\d{1,2})[-./](\d{1,2})(?!\d)/, (m) => {
+      [/(?<!\d)(\d{4})[-./](\d{1,2})[-./](\d{1,2})(?!\d)(?:\s*\([월화수목금토일]\))?/, (m) => {
         const d = new Date(+m[1], +m[2] - 1, +m[3]);
         if (!validDate(d, +m[2], +m[3])) return false;
         date = d;
       }],
-      [/(?:(\d{4})\s*년\s*)?(?<!\d)(\d{1,2})\s*월\s*(\d{1,2})\s*일/, (m) => {
+      [/(?:(\d{4})\s*년\s*)?(?<!\d)(\d{1,2})\s*월\s*(\d{1,2})\s*일(?:\s*\([월화수목금토일]\))?/, (m) => {
         const d = m[1] ? new Date(+m[1], +m[2] - 1, +m[3]) : nearestYear(now, +m[2], +m[3]);
         if (!validDate(d, +m[2], +m[3])) return false;
         date = d;
         monthDay = { y: m[1] ? +m[1] : null, m: +m[2], d: +m[3] };
       }],
-      [/(?<![\d/])(\d{1,2})\/(\d{1,2})(?![\d/])/, (m) => {
+      [/(?<![\d/])(\d{1,2})\/(\d{1,2})(?![\d/])(?:\s*\([월화수목금토일]\))?/, (m) => {
         const d = nearestYear(now, +m[1], +m[2]);
         if (!validDate(d, +m[1], +m[2])) return false;
         date = d;
       }],
-      [/(오늘|내일|모레|글피|어제)/, (m) => {
-        const off = { '오늘': 0, '내일': 1, '모레': 2, '글피': 3, '어제': -1 }[m[1]];
+      [/(?<=\s)(오늘|내일모레|내일|낼|모레|글피|어저께|어제)(?=\s|$)/, (m) => {
+        const off = { '오늘': 0, '내일': 1, '낼': 1, '모레': 2, '내일모레': 2, '글피': 3, '어제': -1, '어저께': -1 }[m[1]];
         date = addDays(today, off);
       }],
-      [/(다다음\s*주|이번\s*주|금주|다음\s*주|담주|지난\s*주|저번\s*주)\s*([월화수목금토일])\s*요일?/, (m) => {
+      [/(다다음\s*주|다담주|이번\s*주|금주|다음\s*주|담주|지난\s*주|저번\s*주)\s*([월화수목금토일])\s*(?:요일|욜)?(?=\s|$)/, (m) => {
         const key = m[1].replace(/\s/g, '');
-        const off = { '다다음주': 2, '이번주': 0, '금주': 0, '다음주': 1, '담주': 1, '지난주': -1, '저번주': -1 }[key];
+        const off = { '다다음주': 2, '다담주': 2, '이번주': 0, '금주': 0, '다음주': 1, '담주': 1, '지난주': -1, '저번주': -1 }[key];
         const monday = addDays(today, -((today.getDay() + 6) % 7));
         date = addDays(monday, off * 7 + ((WD[m[2]] + 6) % 7));
       }],
@@ -236,7 +239,7 @@
         const monday = addDays(today, -((today.getDay() + 6) % 7));
         date = addDays(monday, (next ? 7 : 0) + 5);
       }],
-      [/([월화수목금토일])요일/, (m) => {
+      [/([월화수목금토일])(?:요일|욜)/, (m) => {
         date = addDays(today, (WD[m[1]] - today.getDay() + 7) % 7);
       }],
       [/(?<!\d)(\d{1,3})\s*(일|주|달|개월)\s*전(?:에)?(?=\s|$)/, (m) => {
@@ -319,6 +322,7 @@
       const rawEnd = hourMin(m[6] || m[1], m[7], m[8], m[9], m[10]);
       const e = fixEnd(s, rawEnd);
       if (e == null) return false;
+      if (!m[1] && m[5] == null && +m[2] >= 1 && +m[2] <= 6) out.ambiguousHour = true;
       startMin = s; endMin = e;
     }) ||
     take(BARE_RANGE_RE, (m) => {
@@ -327,11 +331,13 @@
       if (s == null || e0 == null) return false;
       const e = fixEnd(s, e0);
       if (e == null) return false;
+      if (!m[1] && +m[2] >= 1 && +m[2] <= 6) out.ambiguousHour = true;
       startMin = s; endMin = e;
     }) ||
     take(TIME_RE, (m) => {
       const s = hourMin(m[1], m[2], m[3], m[4], m[5]);
       if (s == null) return false;
+      if (!m[1] && m[5] == null && +m[2] >= 1 && +m[2] <= 6) out.ambiguousHour = true;
       startMin = s;
     }) ||
     take(/(정오|자정)/, (m) => { startMin = m[1] === '정오' ? 12 * 60 : 0; });

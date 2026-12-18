@@ -284,10 +284,23 @@
     attached = []; drawAttach();
     addBubble('user', `${chips ? `<div class="ai-chips">${chips}</div>` : ''}${esc(q).replace(/\n/g, '<br>')}`);
     const el = addBubble('assistant', `<p><b>${a[1]}</b>${withQ ? '에 질문을 넣어 열었어요.' : copied ? '을 열었어요. 질문을 복사해 두었으니 붙여넣어 보내세요.' : '을 열었어요.'}</p>
-      <p class="muted-s">답이 오면 <b>답 전체를 복사</b>해서 아래에 붙여넣으세요. 일정·할 일이 있으면 바로 넣을 수 있게 골라 드려요.</p>
-      <textarea class="ai-paste" rows="3" placeholder="AI 답을 여기에 붙여넣기"></textarea>
+      <p class="muted-s">답이 오면 <b>답 전체를 복사</b>해서 돌아오세요. 일정·할 일이 있으면 바로 넣을 수 있게 골라 드려요.</p>
+      <div class="ai-clip-bar" hidden><span>${a[1]}에서 돌아오셨나요?</span><button type="button" class="btn sm primary" data-act="paste">복사한 답 넣기</button></div>
+      <textarea class="ai-paste" rows="3" placeholder="AI 답을 여기에 붙여넣기 (또는 위 버튼 클릭)"></textarea>
       <div class="ai-parsed"></div>`);
-    const ta = $('.ai-paste', el), out = $('.ai-parsed', el);
+    const ta = $('.ai-paste', el), out = $('.ai-parsed', el), clipBar = $('.ai-clip-bar', el);
+    const pasteClip = async () => {
+      try {
+        const txt = await navigator.clipboard.readText();
+        if (!txt || !txt.trim()) { B.toast('복사된 내용이 없어요'); return; }
+        ta.value = txt;
+        ta.oninput();
+        clipBar.hidden = true;
+      } catch (e) { B.toast('아래 칸에 Ctrl+V로 붙여넣어 주세요'); ta.focus(); }
+    };
+    $('[data-act="paste"]', clipBar).onclick = pasteClip;
+    const onBack = () => { if (!ta.disabled && !ta.value.trim()) clipBar.hidden = false; };
+    window.addEventListener('focus', onBack, { once: true });
     ta.oninput = () => {
       const items = B.parseAnswer(ta.value);
       if (!ta.value.trim()) { out.innerHTML = ''; return; }

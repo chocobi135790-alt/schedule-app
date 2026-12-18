@@ -5,8 +5,8 @@
   --line: #e7e9ee;
   --line-soft: #f0f1f4;
   --text: #1c2026;
-  --muted: #6b7280;
-  --faint: #9aa1ad;
+  --muted: #5c6472;
+  --faint: #737b88;
   --accent: #4c6ef5;
   --accent-weak: #edf1ff;
   --sun: #e03131;
@@ -17,7 +17,7 @@
   --top: calc(52px + env(safe-area-inset-top));
   --tabs: calc(60px + env(safe-area-inset-bottom));
   color-scheme: light;
-  font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, -apple-system, sans-serif;
+  font-family: "Pretendard Variable", "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, -apple-system, sans-serif;
   color: var(--text);
   font-size: 15px;
   -webkit-tap-highlight-color: transparent;
@@ -28,8 +28,8 @@
   --line: #2a2f38;
   --line-soft: #22262e;
   --text: #e8eaee;
-  --muted: #9aa1ad;
-  --faint: #6b7280;
+  --muted: #a4acb9;
+  --faint: #8d96a5;
   --accent: #748ffc;
   --accent-weak: #232a45;
   --sun: #ff6b6b;
@@ -39,8 +39,9 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); overscroll-behavior-y: none; }
-body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; word-break: keep-all; overflow-wrap: break-word; }
 button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
+button:focus-visible, a:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
 input, select, textarea { font: inherit; font-size: 16px; color: inherit; }
 [hidden] { display: none !important; }
 
@@ -92,7 +93,7 @@ input, select, textarea { font: inherit; font-size: 16px; color: inherit; }
   height: var(--tabs); padding-bottom: env(safe-area-inset-bottom);
   background: var(--panel); border-top: 1px solid var(--line);
 }
-.m-tabs button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 12px; color: var(--faint); font-weight: 600; }
+.m-tabs button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 12px; color: var(--muted); font-weight: 600; }
 .m-tabs svg { width: 25px; height: 25px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .m-tabs svg .fill { fill: currentColor; stroke: none; }
 .m-tabs button.on { color: var(--accent); }
@@ -685,3 +686,77 @@ body.has-bg .ml-day { background: color-mix(in srgb, var(--panel) 90%, transpare
 .d-ev.narrow.tiny { padding: 3px 3px; }
 .d-ev.narrow.tiny b { white-space: nowrap; overflow: hidden; text-overflow: clip; overflow-wrap: normal; }
 .d-ev.narrow.tiny small { display: none; }
+
+/* ───────── v0.30 모바일 디자인 마감 · 슬림 헤더 · 스와이프 · 퀵 칩 ───────── */
+.m-main, .m-sheet { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.m-main::-webkit-scrollbar, .m-sheet::-webkit-scrollbar { width: 5px; }
+.m-main::-webkit-scrollbar-thumb, .m-sheet::-webkit-scrollbar-thumb { background: var(--line); border-radius: 999px; }
+
+/* 다크모드 이벤트 카드 생동감 */
+[data-theme="dark"] .d-ev {
+  background: color-mix(in srgb, var(--c) 24%, var(--panel));
+  color: color-mix(in srgb, var(--c) 35%, #ffffff);
+}
+.d-ev { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 20%, transparent); }
+@keyframes mPulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
+  60% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%, transparent); }
+  100% { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 20%, transparent); }
+}
+.d-ev.just-added { animation: mPulse .75s ease-out; }
+
+/* 상단 고정 영역 슬림화 (타임라인 시야 확보) */
+.m-top { --top: calc(46px + env(safe-area-inset-top)); }
+.m-quick { padding: 4px 12px 8px; }
+.m-quick input, .m-quick-add { height: 38px; border-radius: 10px; }
+.d-head { padding: 4px 6px 6px; }
+.ws-nav { height: 44px; }
+.ws-day { padding: 2px 0; gap: 1px; }
+.ws-day b { width: 28px; height: 28px; font-size: 14px; }
+.d-range { padding: 4px 8px 0; }
+.d-dheads { margin-top: 4px; }
+.d-dh b { font-size: 13px; }
+/* 다일 보기에서 스크롤 시 주간 띠 접힘 */
+body.m-scrolled .d-week { display: none; }
+body.m-scrolled .m-fab { opacity: .82; transform: scale(.92); }
+.m-fab { transition: opacity .16s, transform .16s; }
+
+/* 모바일 하루 총 시간 & 빈 시간 */
+.m-total { font-size: 12px; font-weight: 700; color: var(--muted); background: var(--line-soft); padding: 2px 7px; border-radius: 999px; font-variant-numeric: tabular-nums; flex: none; }
+.m-gap {
+  position: absolute; left: 4px; right: 4px; z-index: 1;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--faint); font-size: 12px; font-weight: 600; opacity: .75;
+}
+.m-gap span { padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--bg) 88%, transparent); }
+
+/* 편집 시트 원탭 퀵 칩 & 오전/오후 토글 */
+.qchips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.qchip {
+  height: 30px; padding: 0 11px; border-radius: 999px; font-size: 12px; font-weight: 700;
+  background: var(--line-soft); color: var(--muted);
+}
+.qchip:active, .qchip.on { background: var(--accent-weak); color: var(--accent); }
+.qp-flip {
+  padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700;
+  background: var(--accent-weak); color: var(--accent); border: 1px dashed var(--accent);
+}
+
+/* 할 일 좌우 스와이프 */
+.tk-wrap { position: relative; overflow: hidden; border-radius: 12px; margin-bottom: 6px; }
+.tk-wrap .tk { margin-bottom: 0; position: relative; z-index: 1; transition: transform .18s ease-out; }
+.tk-wrap.swiping .tk { transition: none; }
+.tk-bg {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 16px; font-size: 13px; font-weight: 800; color: #fff; pointer-events: none;
+}
+.tk-bg .l { opacity: 0; }
+.tk-bg .r { opacity: 0; }
+.tk-wrap.sw-r .tk-bg { background: var(--green); }
+.tk-wrap.sw-r .tk-bg .l { opacity: 1; }
+.tk-wrap.sw-l .tk-bg { background: var(--accent); }
+.tk-wrap.sw-l .tk-bg .r { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
