@@ -171,7 +171,7 @@
       <div class="ai-dropzone" aria-hidden="true"><b>✨ 여기에 놓으면</b><span>AI에게 이것에 대해 물어볼 수 있어요</span></div>
       <div class="ai-attach" hidden></div>
       <div class="ai-input">
-        <textarea rows="2" placeholder="예) 이번 주 빈 시간에 운동 3번 넣어줘"></textarea>
+        <textarea rows="2" placeholder="무엇을 도와드릴까요?"></textarea>
         <button class="btn primary" data-act="send">보내기</button>
       </div>`;
     document.body.appendChild(d);
@@ -200,33 +200,24 @@
     return d;
   }
 
-  const SUGGESTIONS = [
-    '오늘 일정 요약해줘',
-    '이번 주 빈 시간에 운동 3번 넣어줘',
-    '내일 일정 장소 가는 방법 알려줘',
-    '이번 주말에 서울에서 갈 만한 전시 찾아줘',
-  ];
 
   function renderEmpty() {
     const d = ensureDrawer();
     const log = $('.ai-log', d);
     const mode = getMode();
     $('.ai-model', d).textContent = mode === 'key' ? (MODELS.find((m) => m[0] === cfg.model) || [cfg.model])[0] : `무료 · ${appOf(cfg.app)[1]}`;
-    const sugs = `${SUGGESTIONS.map((s) => `<button class="ai-sug">${esc(s)}</button>`).join('')}`;
     if (mode === 'free') {
       log.innerHTML = `<div class="ai-empty ai-free"><p>무엇을 도와드릴까요?</p>
         <p class="muted-s">가입·키 없이 무료예요. 물어보면 고른 AI 사이트가 새 창으로 열리고, 받은 답을 여기 붙여넣으면 일정으로 넣어 드려요.</p>
         <div class="ai-apps">${AI_APPS.map(([k, n, c]) => `<button class="ai-app ${appOf(cfg.app)[0] === k ? 'on' : ''}" data-app="${k}" style="--c:${c}"><i>${n[0]}</i>${n}</button>`).join('')}</div>
-        ${sugs}
         <p class="muted-s">일정·할 일을 이 창으로 끌어다 놓으면 그것에 대해 물어볼 수 있어요.</p>
         <button class="linklike" data-act="to-key">앱 안에서 바로 답 받기 (Claude 키) ›</button></div>`;
       for (const b of $$('[data-app]', log)) b.onclick = () => { cfg = Object.assign({}, cfg, { app: b.dataset.app }); saveCfg(cfg); renderEmpty(); };
       $('[data-act="to-key"]', log).onclick = () => window.ScheduleApp.openSettings('ai');
     } else {
-      log.innerHTML = `<div class="ai-empty"><p>무엇을 도와드릴까요?</p>${sugs}
+      log.innerHTML = `<div class="ai-empty"><p>무엇을 도와드릴까요?</p>
         <p class="muted-s">일정·할 일을 이 창으로 끌어다 놓으면 그것에 대해 물어볼 수 있어요.</p></div>`;
     }
-    for (const b of $$('.ai-sug', log)) b.onclick = () => submit(b.textContent);
   }
 
   // 끌어 넣은 것: 위에 작은 꼬리표로 보이고, 그에 맞는 질문 버튼을 보여 줌

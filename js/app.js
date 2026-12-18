@@ -1943,7 +1943,7 @@
           </div>
         </div>
       </header>
-      <div class="task-add"><input type="text" placeholder="할 일 추가 (예: 내일 보고서 제출)" aria-label="할 일 추가"></div>
+      <div class="task-add"><input type="text" placeholder="할 일 추가" aria-label="할 일 추가"></div>
       <ul class="task-list">
         ${list.map((t) => {
           const subs = t.subs || [];
@@ -2570,7 +2570,7 @@
       <label class="check"><input type="checkbox" name="done" ${d.done ? 'checked' : ''}> 완료</label>
       <div class="field"><span>세부 항목</span>
         <ul class="sub-edit"></ul>
-        <input type="text" class="sub-add" placeholder="세부 항목 추가 후 Enter (예: 여권 챙기기)" aria-label="세부 항목 추가">
+        <input type="text" class="sub-add" placeholder="세부 항목 추가 후 Enter" aria-label="세부 항목 추가">
       </div>
       ${propFields(d)}
       <label class="field"><span>메모</span><textarea name="memo">${esc(d.memo)}</textarea></label>
@@ -2770,7 +2770,7 @@
           ${hidden.map((p) => `<button class="btn sm ghost" data-show="${p.id}">＋ ${PANEL_META[p.id].name} 보이기</button>`).join('')}
           <button class="btn sm ghost" data-act="even">너비 똑같이</button>
           <span class="spacer"></span>
-          ${naming ? `<input type="text" class="ly-name" placeholder="배치 이름 (예: 회사용)" maxlength="12"><button class="btn sm primary" data-act="save-mine">저장</button>`
+          ${naming ? `<input type="text" class="ly-name" placeholder="배치 이름" maxlength="12"><button class="btn sm primary" data-act="save-mine">저장</button>`
             : '<button class="btn sm" data-act="name-mine">⭐ 이 배치 저장하기</button>'}
         </div>
         <div class="modal-actions"><span class="spacer"></span><button class="btn primary" data-act="close">완료</button></div>`;
@@ -2858,16 +2858,15 @@
 
   /* ───────── 도움말: 쓰기 · 끌기 · 단축키 ───────── */
   function openHelp(tab = 'write') {
-    const EX = [
-      ['내일 오후 3시 민수랑 점심 @강남역', '일정 + 장소'],
-      ['다음 주 화요일 저녁 7시 반 헬스', '요일·시간'],
-      ['금요일 10시부터 2시간 워크숍', '길이'],
-      ['12월 25일 크리스마스', '하루 종일'],
-      ['할일: 내일 보고서 제출', '할 일'],
-      ['매주 월수금 아침 7시 수영', '반복'],
-      ['매월 마지막 금요일 6시 회식', '매달 반복'],
-      ['매년 음력 8월 15일 할머니 생신', '음력 반복'],
-      ['12월 24일~26일 제주 여행', '여러 날'],
+    // 쓰는 규칙 (앱이 지어낸 예시 문장 대신)
+    const RULES = [
+      ['날짜', '오늘 · 내일 · 모레 · 다음 주 화요일 · 12월 25일 · 25일'],
+      ['시간', '오후 3시 · 3시 반 · 15:30 · 10시부터 2시간'],
+      ['장소', '@ 뒤에 쓰면 장소로 들어가요'],
+      ['하루 종일', '시간 없이 날짜만 쓰면 돼요'],
+      ['여러 날', '24일~26일처럼 ~로 이어 쓰기'],
+      ['반복', '매일 · 매주 월수금 · 매월 마지막 금요일 · 매년 음력 8월 15일'],
+      ['할 일', '앞에 "할일:"을 붙이거나 할 일 칸에 쓰기'],
     ];
     const DRAG = [
       ['↕️', '일정을 위아래로 끌기', '시간 옮기기 (끝에 가면 저절로 스크롤)'],
@@ -2891,8 +2890,8 @@
       </div>
       <div class="hp-body">
         <section data-pane="write">
-          <p class="hp-lead">위쪽 입력칸에 말하듯 쓰면 일정이 돼요. <b>사용</b>을 누르면 입력칸에 넣어 드려요.</p>
-          <div class="hp-ex">${EX.map(([t, k]) => `<div class="hp-row"><span class="hp-k">${k}</span><span class="hp-t">${esc(t)}</span><button class="btn sm" data-try="${esc(t)}">사용 ›</button></div>`).join('')}</div>
+          <p class="hp-lead">위쪽 입력칸(<kbd>/</kbd>)에 말하듯 쓰고 Enter. 아래 말이 들어 있으면 알아서 나눠 넣어요.</p>
+          <div class="hp-ex hp-rules">${RULES.map(([k, t]) => `<div class="hp-row"><span class="hp-k">${k}</span><span class="hp-t">${esc(t)}</span></div>`).join('')}</div>
           <p class="muted-s">"3시"처럼 오전·오후 없이 쓴 1~6시는 지금 <b>${state.settings.smallHour === 'am' ? '오전' : '오후'}</b>으로 봐요. <button class="linklike" data-act="sh">변경</button></p>
         </section>
         <section data-pane="drag">${DRAG.map(([i, a, b]) => `<div class="hp-drag"><span class="hp-ic">${i}</span><div><b>${a}</b><small>${b}</small></div></div>`).join('')}</section>
@@ -2906,13 +2905,6 @@
         $$('[data-pane]', m).forEach((p) => { p.hidden = p.dataset.pane !== k; });
       };
       for (const b of $$('.hp-tabs button', m)) b.onclick = () => show(b.dataset.tab);
-      for (const b of $$('[data-try]', m)) b.onclick = () => {
-        closeModal();
-        const q = $('#quick');
-        q.value = b.dataset.try;
-        q.focus();
-        q.dispatchEvent(new Event('input', { bubbles: true }));
-      };
       $('[data-act="sh"]', m).onclick = () => { closeModal(); openSettings('date'); };
       $('[data-act="close"]', m).onclick = closeModal;
       show(tab);
@@ -3551,18 +3543,14 @@ ${ask}
     sec.innerHTML = `
       <div>
         <h2>반갑습니다! 일정을 문장으로 적어 보세요</h2>
-        <p class="muted-s">위의 입력창(<kbd>/</kbd>)에 적고 Enter를 누르면 날짜·시간·장소를 알아서 나눠 저장합니다.</p>
-        <div class="ex-row">
-          ${['내일 오후 3시 치과 @연세치과', '매주 월수금 아침 7시 수영', '12월 24일~26일 제주 여행', '할일: 금요일까지 보고서 제출']
-            .map((x) => `<button class="ex-chip">${esc(x)}</button>`).join('')}
-        </div>
+        <p class="muted-s">위의 입력창(<kbd>/</kbd>)에 날짜·시간·장소(@)를 말하듯 적고 Enter를 누르면 알아서 나눠 저장합니다. 쓰는 규칙은 <button class="linklike" data-act="rules">사용법</button>에 있어요.</p>
       </div>
       <div class="welcome-actions">
         <button class="btn sm" data-act="sample">예시 일정 넣어 보기</button>
         <button class="btn sm" data-act="import">백업·.ics 가져오기</button>
         <button class="btn sm ghost" data-act="close">닫기</button>
       </div>`;
-    for (const b of $$('.ex-chip', sec)) b.onclick = () => { const q = $('#quick'); q.value = b.textContent; q.focus(); updateQuickPreview(); };
+    $('[data-act="rules"]', sec).onclick = () => openHelp('write');
     $('[data-act="sample"]', sec).onclick = () => mutate('예시 일정을 넣었습니다', (s) => { const x = seed(); s.events = x.events; s.tasks = x.tasks; });
     $('[data-act="import"]', sec).onclick = () => openSettings('data');
     $('[data-act="close"]', sec).onclick = () => { localStorage.setItem(WELCOME_KEY, '1'); render(); };

@@ -479,16 +479,24 @@
 
   /* ───────── 사용법 (쓰기 · 누르기·끌기 · AI) ───────── */
   function openHelpSheet(tab = 'write') {
-    const EX = [['내일 오후 3시 민수랑 점심 @강남역', '일정 + 장소'], ['다음 주 화요일 저녁 7시 반 헬스', '요일·시간'], ['금요일 10시부터 2시간 워크숍', '길이'],
-      ['12월 25일 크리스마스', '하루 종일'], ['할일: 내일 보고서 제출', '할 일'], ['매주 월수금 아침 7시 수영', '반복'], ['12월 24일~26일 제주 여행', '여러 날']];
+    // 쓰는 규칙 (앱이 지어낸 예시 문장 대신, PC와 같은 말)
+    const RULES = [
+      ['날짜', '오늘 · 내일 · 모레 · 다음 주 화요일 · 12월 25일 · 25일'],
+      ['시간', '오후 3시 · 3시 반 · 15:30 · 10시부터 2시간'],
+      ['장소', '@ 뒤에 쓰면 장소로 들어가요'],
+      ['하루 종일', '시간 없이 날짜만 쓰면 돼요'],
+      ['여러 날', '24일~26일처럼 ~로 이어 쓰기'],
+      ['반복', '매일 · 매주 월수금 · 매월 마지막 금요일 · 매년 음력 8월 15일'],
+      ['할 일', '앞에 "할일:"을 붙이거나 할 일 칸에 쓰기'],
+    ];
     const TOUCH = [['👆', '빈 시간 누르기', '그 시간에 새 일정'], ['✋', '일정 꾹 눌러 끌기', '다른 시간 · 위 주간 칸의 다른 날로'], ['⬆️', '끌어서 위 칸에 놓기', '시간만 빼기'],
       ['✕', '끌어서 아래 ✕에 놓기', '지우기 (더보기에서 되살리기)'], ['✨', '끌어서 ✨ 칸에 놓기', 'AI에게 이 일정 물어보기'], ['↔️', '주간 칸을 옆으로 밀기', '지난주 · 다음 주'],
       ['🏠', '아래 "오늘" 탭 한 번 더', '처음 화면으로 (오늘 · 지금 시각)']];
     const AI = [['＋ → ✨ AI에게', '부탁을 쓰면 고른 AI가 열려요 (무료)'], ['답 복사 → 붙여넣기', '"일정:" 줄을 찾아 골라 넣어요'], ['일정을 ✨에 놓기', '길·주차·준비물 같은 질문 버튼']];
     openSheet(`<h3 class="sh-title">사용법</h3>
       <div class="seg hp-seg"><button data-tab="write">✍️ 쓰기</button><button data-tab="touch">👆 누르기·끌기</button><button data-tab="ai">✨ AI</button></div>
-      <section data-pane="write"><p class="muted">위 칸에 말하듯 쓰면 일정이 돼요. <b>사용</b>을 누르면 칸에 넣어 드려요.</p>
-        ${EX.map(([t, k]) => `<div class="hp-row"><span><small>${k}</small><b>${esc(t)}</b></span><button class="btn sm" data-try="${esc(t)}">사용</button></div>`).join('')}</section>
+      <section data-pane="write"><p class="muted">위 칸에 말하듯 쓰고 추가. 아래 말이 들어 있으면 알아서 나눠 넣어요.</p>
+        ${RULES.map(([k, t]) => `<div class="hp-row"><span><small>${k}</small><b>${esc(t)}</b></span></div>`).join('')}</section>
       <section data-pane="touch">${TOUCH.map(([i, a, b]) => `<div class="hp-row"><i class="hp-ic">${i}</i><span><b>${a}</b><small>${b}</small></span></div>`).join('')}</section>
       <section data-pane="ai">${AI.map(([a, b]) => `<div class="hp-row"><span><b>${a}</b><small>${b}</small></span></div>`).join('')}</section>
       <button class="btn wide" data-close>닫기</button>`, (m) => {
@@ -497,14 +505,6 @@
         $$('[data-pane]', m).forEach((p) => { p.hidden = p.dataset.pane !== k; });
       };
       for (const b of $$('.hp-seg button', m)) b.onclick = () => show(b.dataset.tab);
-      for (const b of $$('[data-try]', m)) b.onclick = () => {
-        closeSheet();
-        if (ui.tab === 'more') { ui.tab = 'day'; localStorage.setItem(TAB_KEY, 'day'); render(); }
-        const q = $('#m-quick-in');
-        q.value = b.dataset.try;
-        q.focus();
-        q.dispatchEvent(new Event('input', { bubbles: true }));
-      };
       show(tab);
     });
   }
@@ -567,7 +567,7 @@
     } else title.textContent = ui.tab === 'tasks' ? '할 일' : '더보기';
     $('#m-today').hidden = !(ui.tab === 'day' || ui.tab === 'month') || (ui.date === today && ui.month === today.slice(0, 7));
     $('#m-quick').hidden = ui.tab === 'more';
-    $('#m-quick-in').placeholder = ui.tab === 'tasks' ? '할 일 (예: 금요일 보고서 제출)' : '예: 내일 3시 치과 @강남';
+    $('#m-quick-in').placeholder = ui.tab === 'tasks' ? '할 일 추가' : '말하듯 쓰세요 — 날짜 · 시간 · @장소';
     updateTrashBtn();
     $('#m-fab').hidden = ui.tab === 'more';
     $('#m-fab').setAttribute('aria-label', ui.tab === 'tasks' ? '새 할 일' : '새 일정');
@@ -694,7 +694,7 @@
         ${rangeBar}
         ${allday.length ? `<div class="d-allday">${allday.map(({ e, d }) => `<button class="ad-chip" data-id="${e.id}" data-date="${d}" style="--c:${e.color || COLORS[0]}">${multi ? `<em>${parseYmd(d).getDate()}일</em> ` : ''}${isMulti(e) && e.date < d ? '← ' : ''}${esc(e.title)}${isMulti(e) && e.endDate > d ? ' →' : ''}</button>`).join('')}</div>` : ''}
         ${hint ? '<div class="coach">👆 일정을 <b>꾹 눌러 끌면</b> 시간을 옮겨요. 위 칸에 놓으면 시간만 빠지고, ✕에 놓으면 삭제돼요 <button data-coach-ok>알겠어요</button></div>' : ''}
-        ${!evsAll.length ? `<p class="d-empty">위 칸에 <b>"내일 3시 치과"</b>처럼 쓰면 바로 들어가요. 아래 빈 시간을 눌러도 돼요${!state.events.length && !state.tasks.length ? '<br><button class="link" data-goto-more>PC 일정 가져오기 ›</button>' : ''}</p>` : ''}
+        ${!evsAll.length ? `<p class="d-empty">위 칸에 날짜·시간을 말하듯 쓰면 바로 들어가요. 아래 빈 시간을 눌러도 돼요${!state.events.length && !state.tasks.length ? '<br><button class="link" data-goto-more>PC 일정 가져오기 ›</button>' : ''}</p>` : ''}
         ${dheads}
       </div>
       <div class="d-grid" style="height:${24 * HOUR}px">${hours}<div class="d-cols ${multi ? 'multi' : ''}" style="--n:${dates.length}">${colsHtml}</div></div>`;
@@ -1497,7 +1497,6 @@
   }
 
   /* ───────── AI에게 부탁하기 ───────── */
-  const AI_EXAMPLES = ['다음 주 평일 저녁에 운동 3번 넣어줘', '이번 주말 1박 2일 여행 일정 짜줘', '내일 할 일을 시간대별로 나눠줘', '시험 공부 계획 2주치 세워줘'];
   const loadPending = () => {
     try { const p = JSON.parse(localStorage.getItem(AI_PENDING) || 'null'); return p && Date.now() - p.at < 3 * 3600 * 1000 ? p : null; } catch (e) { return null; }
   };
@@ -1586,8 +1585,7 @@ ${ask}
     const back = !!(pending && app !== 'direct' && !ask0 && !item);
     const itemSugs = item ? [...(item.location ? ['가는 길과 걸리는 시간 알려줘', '근처 주차할 곳 찾아줘'] : []), '미리 챙길 것 알려줘', '옮기기 좋은 빈 시간 찾아줘'] : [];
     const step1 = `${item ? `<div class="ai-att"><span class="ai-chip">${esc(item.label)}</span><small>이 일정에 대해 물어봐요</small></div>
-      <div class="ai-ex att">${itemSugs.map((x) => `<button type="button" data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''}<textarea name="ask" rows="3" placeholder="무엇을 도와드릴까요? 예: 다음 주 평일 저녁에 운동 3번 넣어줘">${esc(ask0 || (pending ? pending.ask : ''))}</textarea>
-      <div class="ai-ex">${AI_EXAMPLES.map((x) => `<button type="button" data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      <div class="ai-ex att">${itemSugs.map((x) => `<button type="button" data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''}<textarea name="ask" rows="3" placeholder="무엇을 도와드릴까요?">${esc(ask0 || (pending ? pending.ask : ''))}</textarea>
       <div><span class="lbl">어떤 AI에게 물어볼까요?</span><div class="ai-tiles small">${aiTiles(app)}</div></div>
       <button class="btn primary wide" data-act="ask"></button>`;
     const step2 = `<div class="ai-step2" ${back ? '' : 'hidden'}>
@@ -1746,7 +1744,7 @@ ${ask}
     const color = ev.color || COLORS[0];
     openSheet(`
       ${isNew ? kindSeg('event') : '<h2>일정</h2>'}
-      <input class="big" name="title" placeholder="${isNew ? '제목 (예: 오후 3시 치과 @강남)' : '제목'}" value="${esc(ev.title || '')}">
+      <input class="big" name="title" placeholder="${isNew ? '무엇을 하나요?' : '제목'}" value="${esc(ev.title || '')}">
       ${isNew ? '<p class="t-parsed" hidden></p>' : ''}
       <div class="seg mode-seg">${MODES.map(([k, l]) => `<button type="button" data-mode="${k}">${l}</button>`).join('')}</div>
       <div class="f-row"><label><span class="date-lbl">날짜</span> <input type="date" name="date" value="${ev.date || ui.date}"></label>

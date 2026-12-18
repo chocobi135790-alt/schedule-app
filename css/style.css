@@ -1338,3 +1338,7 @@ body.drag-event:not(.tl-moving) .allday-wrap.empty { display: block; }
 .s-chip button:hover { background: var(--line); color: var(--text); }
 .s-warn { color: #e03131; font-size: 13px; font-weight: 600; }
 [data-theme="dark"] .s-warn { color: #ff8787; }
+
+/* 1A: 사용법 쓰는 규칙 표 */
+.hp-rules .hp-t { font-weight: 500; color: var(--text); }
+.hp-rules .hp-k { font-weight: 700; color: var(--accent); }
