@@ -383,7 +383,8 @@
     return `<div class="rt-bar">${items.map((i) => {
       const l = pos(i.start), r = pos(i.end || i.start);
       return `<i style="left:${l}%;width:${Math.max(r - l, 3)}%;--c:${i.color || COLORS[0]}" title="${esc(`${i.start}–${i.end || ''} ${i.title}`)}">${r - l >= 22 ? esc(i.title) : ''}</i>`;
-    }).join('')}</div><div class="rt-hours"><span>6시</span><span>12시</span><span>18시</span><span>24시</span></div>`;
+    }).join('')}</div><div class="rt-hours"><span>6시</span><span>12시</span><span>18시</span><span>24시</span></div>
+      <p class="rt-list">${items.slice().sort((a, b) => toMin(a.start) - toMin(b.start)).map((i) => `<span><i style="--c:${i.color || COLORS[0]}"></i>${esc(i.start)} ${esc(i.title)}</span>`).join('')}</p>`;
   }
   function openRoutinesSheet(date = ui.date) {
     let mode = null;
@@ -410,7 +411,7 @@
           return `<div class="rt-card" data-id="${t.id}"><div class="rt-head"><b>${esc(t.name)}</b><small>${t.items.length}개</small></div>
             ${routineBar(t.items)}
             ${extra || `<div class="btns"><button class="btn primary" data-act="apply">넣기…</button><button class="btn" data-act="edit">수정</button><button class="btn danger" data-act="del">삭제</button></div>`}</div>`;
-        }).join('') || '<p class="muted">아직 루틴이 없어요.</p>'}
+        }).join('') || '<p class="muted">아직 루틴이 없어요. 자주 반복하는 하루를 시간표에 만들어 두고 아래 버튼으로 저장하면, 다른 날에 한 번에 넣을 수 있어요.</p>'}
         <div class="btns"><button class="btn" data-act="save-day">＋ ${esc(shortDate(date))} 시간표를 루틴으로</button><button class="btn" data-act="blank">＋ 빈 루틴</button></div>`;
       bindKind(m, () => date, () => '');
       for (const card of $$('.rt-card', m)) {

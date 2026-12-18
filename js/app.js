@@ -86,7 +86,7 @@
   function emptyState() {
     return {
       version: 1, events: [], tasks: [],
-      props: defaultProps(), templates: defaultTemplates(), settings: defaultSettings(), layout: presetLayout('기본'),
+      props: defaultProps(), templates: [], settings: defaultSettings(), layout: presetLayout('기본'),
       trash: [], tomb: {}, metaU: 0,
     };
   }
@@ -125,7 +125,7 @@
     s.events = Array.isArray(s.events) ? s.events : [];
     s.tasks = Array.isArray(s.tasks) ? s.tasks : [];
     if (!Array.isArray(s.props)) s.props = defaultProps();
-    if (!Array.isArray(s.templates)) s.templates = defaultTemplates();
+    if (!Array.isArray(s.templates)) s.templates = [];
     s.settings = Object.assign(defaultSettings(), s.settings || {});
     s.trash = Array.isArray(s.trash) ? s.trash : [];
     s.tomb = s.tomb && typeof s.tomb === 'object' ? s.tomb : {};
@@ -318,7 +318,8 @@
     return `<div class="rt-bar">${items.map((i) => {
       const l = pos(i.start), r = pos(i.end || i.start);
       return `<i style="left:${l}%;width:${Math.max(r - l, 2.5)}%;--c:${i.color || COLORS[0]}" title="${esc(`${i.start}–${i.end} ${i.title}`)}">${r - l >= 16 ? esc(i.title) : ''}</i>`;
-    }).join('')}</div><div class="rt-hours"><span>6시</span><span>12시</span><span>18시</span><span>24시</span></div>`;
+    }).join('')}</div><div class="rt-hours"><span>6시</span><span>12시</span><span>18시</span><span>24시</span></div>
+      <p class="rt-list">${items.slice().sort((a, b) => toMin(a.start) - toMin(b.start)).map((i) => `<span><i style="--c:${i.color || COLORS[0]}"></i>${esc(i.start)} ${esc(i.title)}</span>`).join('')}</p>`;
   }
 
   function templatesUI(box, onDone) {
@@ -331,7 +332,7 @@
     const draw = () => {
       const date = ui.selectedDate;
       box.innerHTML = `
-        <p class="rt-intro">자주 반복하는 하루를 저장해 두고, 다른 날에 한 번에 넣어요. 예: 평일 루틴, 주말 루틴</p>
+        ${state.templates.length ? '<p class="rt-intro">자주 반복하는 하루를 저장해 두고, 다른 날에 한 번에 넣어요.</p>' : ''}
         ${state.templates.map((t) => {
           const open = mode && mode.id === t.id ? mode.kind : '';
           let extra = '';
@@ -356,17 +357,21 @@
           }
           return `<div class="rt-card" data-id="${t.id}">
             <div class="rt-head"><b>${esc(t.name)}</b><span class="muted-s">일정 ${t.items.length}개</span><span class="spacer"></span>
-              <button class="btn sm primary" data-act="apply">${shortD(date)}에 넣기…</button>
+              <button class="btn sm primary" data-act="apply" title="${shortD(date)}에 넣기">넣기</button>
               <button class="btn sm" data-act="edit">수정</button>
               <button class="btn sm ghost danger" data-act="del">삭제</button></div>
             ${routineBar(t.items)}
             ${extra}
           </div>`;
-        }).join('') || '<p class="muted-s">아직 루틴이 없어요. 아래에서 만들어 보세요.</p>'}
-        <div class="rt-new">
+        }).join('')}
+        ${state.templates.length ? `<div class="rt-new">
           <button class="btn sm" data-act="save-day">＋ ${shortD(date)} 시간표를 루틴으로 저장</button>
           <button class="btn sm" data-act="blank">＋ 빈 루틴 만들기</button>
-        </div>`;
+        </div>` : `<div class="rt-empty">
+          <p>아직 루틴이 없어요. 자주 반복하는 하루를 시간표에 만들어 두고 저장하면, 다른 날에 한 번에 넣을 수 있어요.</p>
+          <button class="btn primary" data-act="save-day">＋ ${shortD(date)} 시간표를 루틴으로 저장</button>
+          <button class="btn sm ghost" data-act="blank">빈 루틴부터 만들기</button>
+        </div>`}`;
 
       for (const card of $$('.rt-card', box)) {
         const id = card.dataset.id;
