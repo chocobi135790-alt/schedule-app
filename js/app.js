@@ -81,7 +81,7 @@
 
   function defaultSettings() {
     // smallHour: 숫자만 쓴 1~6시를 오전('am')/오후('pm')로, notify: 시작 몇 분 전 알림 (0=끔)
-    return { showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false, ranges: [], rangeButtons: null, startRange: null, myLayouts: [] };
+    return { showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, dayEnd: 22, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false, ranges: [], rangeButtons: null, startRange: null, myLayouts: [] };
   }
 
   // 처음 여는 사람은 빈 상태로 시작 (예시는 Ctrl+K → "예시 데이터 넣기")
@@ -523,7 +523,7 @@
   const PAGE_ROWS = {
     fav: ['theme', 'smallHour', 'notify', 'startRange', 'aiMode', 'resetAll'],
     screen: ['theme', 'rangeBtns', 'startRange', 'layout', 'dayStartHour', 'nowLine'],
-    date: ['showHolidays', 'lunar', 'weekStart', 'smallHour'],
+    date: ['showHolidays', 'lunar', 'weekStart', 'smallHour', 'dayEnd'],
     notify: ['notify', 'notifyPerm'],
   };
   // 찾기용: 줄 이름과 비슷한 말
@@ -541,6 +541,7 @@
     showHolidays: ['공휴일 보이기', '대체공휴일 빨간 날'],
     lunar: ['음력 날짜', '음력 1일 15일'],
     weekStart: ['한 주는 무슨 요일부터', '일요일 월요일 주 시작'],
+    dayEnd: ['하루 끝 시간', '저녁 밤 잠 몇 시까지 너무 많아요 넘쳐요 빈 시간'],
     notifyPerm: ['컴퓨터 알림', '알림 허용 권한'],
   };
   const PAGE_WORDS = {
@@ -612,6 +613,7 @@
       case 'nowLine': return sRow(key, '지금 시각 빨간 줄', '시간표에 현재 시각을 선으로 보여 줘요', sTog('nowLine', st.nowLine));
       case 'showHolidays': return sRow(key, '공휴일 보이기', '대체공휴일도 빨간 날로 보여요', sTog('showHolidays', st.showHolidays));
       case 'lunar': return sRow(key, '음력 날짜', K.supportsLunar ? '달력 날짜 옆에 작게 보여요' : '이 브라우저는 음력 계산을 지원하지 않아요', sSel('lunar', [['off', '보이지 않기'], ['some', '1일·15일만'], ['all', '매일']], st.lunar));
+      case 'dayEnd': return sRow(key, '하루 끝 시간', '이 시각까지를 하루로 봐요 · "너무 많아요"와 빈 시간에 넣기 기준', sSel('dayEnd', [18, 19, 20, 21, 22, 23, 24].map((h) => [h, h === 24 ? '자정' : `${h}시`]), st.dayEnd || 22));
       case 'weekStart': return sRow(key, '한 주는 무슨 요일부터', '달력과 "주" 기간에 적용돼요', sSel('weekStart', [[0, '일요일'], [1, '월요일']], st.weekStart));
       case 'notifyPerm': {
         let desc = '', ctl = '';
@@ -648,6 +650,7 @@
     on('showHolidays', (t) => set((s) => { s.settings.showHolidays = t.checked; }));
     on('lunar', (t) => set((s) => { s.settings.lunar = t.value; }));
     on('weekStart', (t) => set((s) => { s.settings.weekStart = +t.value; }));
+    on('dayEnd', (t) => set((s) => { s.settings.dayEnd = +t.value; }));
     for (const b of $$('[data-go]', box)) {
       b.onclick = async () => {
         const go = b.dataset.go;
@@ -1430,7 +1433,7 @@
       if (skip.includes(t.id)) continue;
       if (items.length >= 5) break;
       const len = taskMins(t);
-      const slot = freeSlots(ds, 15, 8, 22, taken).find(([a, b]) => b - a >= len);
+      const slot = freeSlots(ds, 15, 8, dayEndH(), taken).find(([a, b]) => b - a >= len);
       if (!slot) continue;
       const s = slot[0];
       taken.push([s, s + len]);
@@ -1440,6 +1443,55 @@
     }
     return items;
   }
+  /* ───────── 오늘 너무 많아요: 남은 시간보다 일정+할 일이 많으면 알려 주고 내일로 ───────── */
+  const dayEndH = () => state.settings.dayEnd || 22;
+  function dayLoad(ds) {
+    const today = todayStr();
+    if (ds < today) return null;
+    const end = dayEndH() * 60;
+    let from = 8 * 60;
+    if (ds === today) { const n = new Date(); from = Math.max(from, n.getHours() * 60 + n.getMinutes()); }
+    const avail = Math.max(0, end - from);
+    const evMin = eventsOn(ds).filter((e) => e.start && !isMulti(e))
+      .reduce((a, e) => a + Math.max(0, Math.min(Math.max(toMin(e.end) || 0, toMin(e.start) + 15), end) - Math.max(toMin(e.start), from)), 0);
+    const tasks = state.tasks.filter((t) => !t.done && t.date && (ds === today ? t.date <= ds : t.date === ds));
+    const taskMin = tasks.reduce((a, t) => a + taskMins(t), 0);
+    const over = evMin + taskMin - avail;
+    // 내일로 보낼 것: 늦게 정한 것(오늘 것)부터, 날짜 지난 것은 마지막
+    const order = tasks.slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    const suggest = [];
+    let freed = 0;
+    for (const t of order) { if (freed >= over) break; suggest.push(t.id); freed += taskMins(t); }
+    return { ds, avail, evMin, taskMin, tasks, over, suggest, end };
+  }
+  const overText = (m) => minsText(Math.ceil(m / 10) * 10);
+  function moveTasksTomorrow(ids, ds) {
+    const next = ymd(addDays(parseYmd(ds), 1));
+    ui.overPick = null; ui.overOpen = null;
+    mutate(`할 일 ${ids.length}개를 ${formatDateKo(next)}로 옮겼습니다`, (s) => {
+      for (const id of ids) { const t = findTask(s, id); if (t) t.date = next; }
+    });
+  }
+  function overCard(dates) {
+    if (dates.length !== 1 || ui.overOpen !== dates[0]) return '';
+    const L = dayLoad(dates[0]);
+    if (!L || L.over < 15) { ui.overOpen = null; return ''; }
+    const total = L.evMin + L.taskMin;
+    const pct = (m) => (m / total * 100).toFixed(1);
+    const pick = ui.overPick;
+    const endTxt = L.end >= 24 * 60 ? '자정' : `${L.end / 60}시`;
+    return `<div class="tl-overcard" role="dialog" aria-label="하기엔 많아요">
+      <div class="oc-head"><b>${dates[0] === todayStr() ? '오늘' : formatDateKo(dates[0])} 하기엔 좀 많아요</b><button type="button" class="x" data-over-close aria-label="닫기">×</button></div>
+      <div class="oc-bar" title="일정 · 할 일 · 넘침"><i class="ev" style="width:${pct(Math.min(L.evMin, total))}%"></i><i class="tk" style="width:${pct(Math.max(0, L.taskMin - L.over))}%"></i><i class="ov" style="width:${pct(L.over)}%"></i></div>
+      <p class="oc-txt">일정 ${minsText(L.evMin) || '0분'} + 할 일 ${L.tasks.length}개 ${minsText(L.taskMin)} · 남은 시간 ${minsText(L.avail) || '0분'} (${endTxt}까지)</p>
+      ${pick ? `<ul class="oc-pick">${L.tasks.map((t) => `<li><label><input type="checkbox" data-over-t="${t.id}" ${pick.includes(t.id) ? 'checked' : ''}> ${esc(t.title)} <small>${minsText(taskMins(t))}${t.date < todayStr() ? ' · 날짜 지남' : ''}</small></label></li>`).join('')}</ul>` : ''}
+      <div class="oc-btns">
+        ${pick ? `<button type="button" class="btn sm primary" data-over-go ${pick.length ? '' : 'disabled'}>고른 ${pick.length}개 내일로</button>`
+          : `<button type="button" class="btn sm primary" data-over-go>할 일 ${L.suggest.length}개 내일로</button><button type="button" class="btn sm" data-over-pick>고르기</button>`}
+      </div>
+    </div>`;
+  }
+
   function startFill() {
     const ds = ui.selectedDate;
     if (ds < todayStr()) { toast('지난 날에는 넣을 수 없어요. 오늘이나 앞날을 골라 주세요'); return; }
@@ -1596,7 +1648,9 @@
       const totalMin = instances[date].filter((e) => e.start && !isMulti(e))
         .reduce((acc, e) => acc + Math.max(0, (toMin(e.end) || (toMin(e.start) + 60)) - toMin(e.start)), 0);
       const totalLbl = totalMin ? `총 ${Math.floor(totalMin / 60) ? `${Math.floor(totalMin / 60)}시간` : ''}${totalMin % 60 ? ` ${totalMin % 60}분` : ''}`.trim() : '';
-      title = `<h2>${formatDateKo(date)}</h2>${rel ? `<span class="sub">${rel}</span>` : ''}${hol ? `<span class="sub hol">${esc(hol)}</span>` : ''}${totalLbl ? `<span class="tl-total" title="오늘 예정된 일정 총 시간">${totalLbl}</span>` : ''}`;
+      const load = dayLoad(date);
+      const overLbl = load && load.over >= 15 ? `<button type="button" class="tl-over ${ui.overOpen === date ? 'on' : ''}" data-act="over" title="일정 + 할 일이 남은 시간보다 많아요 (눌러서 보기)">⚠ ${overText(load.over)} 넘쳐요</button>` : '';
+      title = `<h2>${formatDateKo(date)}</h2>${rel ? `<span class="sub">${rel}</span>` : ''}${hol ? `<span class="sub hol">${esc(hol)}</span>` : ''}${totalLbl ? `<span class="tl-total" title="오늘 예정된 일정 총 시간">${totalLbl}</span>` : ''}${overLbl}`;
     } else {
       const a = parseYmd(dates[0]), b = parseYmd(dates[n - 1]);
       title = `<h2>${a.getMonth() + 1}월 ${a.getDate()}일 – ${a.getMonth() === b.getMonth() ? '' : `${b.getMonth() + 1}월 `}${b.getDate()}일</h2>`;
@@ -1620,6 +1674,7 @@
         </div>
       </header>
       ${dayHeads}
+      ${overCard(dates)}
       ${fillBar(dates)}
       <div class="allday-wrap${hasAllday ? '' : ' empty'}"><div class="allday" style="--n:${n}"><span class="label">종일</span>${alldayCols}</div></div>
       <div class="tl-scroll">
@@ -1646,6 +1701,20 @@
       a.ondblclick = (e) => { e.stopPropagation(); closeFloating(); openEventModal(getInst(a.dataset.date, a.dataset.id)); };
       a.oncontextmenu = (e) => { e.preventDefault(); openContextMenu(getInst(a.dataset.date, a.dataset.id), e.clientX, e.clientY); };
     }
+    // 너무 많아요
+    const ovb = el.querySelector('[data-act="over"]');
+    if (ovb) ovb.onclick = () => { ui.overOpen = ui.overOpen === date ? null : date; ui.overPick = null; render(); };
+    const ovx = el.querySelector('[data-over-close]');
+    if (ovx) ovx.onclick = () => { ui.overOpen = null; ui.overPick = null; render(); };
+    const ovp = el.querySelector('[data-over-pick]');
+    if (ovp) ovp.onclick = () => { ui.overPick = dayLoad(date).suggest.slice(); render(); };
+    for (const c of $$('[data-over-t]', el)) c.onchange = () => {
+      const id = c.dataset.overT;
+      ui.overPick = c.checked ? [...ui.overPick, id] : ui.overPick.filter((x) => x !== id);
+      render();
+    };
+    const ovg = el.querySelector('[data-over-go]');
+    if (ovg) ovg.onclick = () => moveTasksTomorrow(ui.overPick || dayLoad(date).suggest, date);
     // 빈 시간에 넣기 제안: 날짜가 화면에서 벗어나면 접음
     if (ui.fill && !dates.includes(ui.fill.date)) ui.fill = null;
     for (const b of $$('[data-fill-ok]', el)) b.onclick = (e) => { e.stopPropagation(); acceptFill([b.dataset.fillOk]); };

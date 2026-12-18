@@ -1386,3 +1386,22 @@ body.drag-event:not(.tl-moving) .allday-wrap.empty { display: block; }
   .tl-prop .m { display: none; }
   .tl-prop .tp-btns { position: static; margin-top: 3px; }
 }
+
+/* 시안 ① 오늘 너무 많아요 — 기능용 기본 모양 (다듬기는 재미나이) */
+.tl-over { font-size: 11px; font-weight: 700; color: #c2410c; background: #fff4e6; border: 1px solid #ffd8a8; padding: 2px 8px; border-radius: 999px; white-space: nowrap; cursor: pointer; }
+.tl-over.on, .tl-over:hover { background: #ffe8cc; }
+[data-theme="dark"] .tl-over { color: #ffc078; background: color-mix(in srgb, #f08c00 18%, var(--panel)); border-color: color-mix(in srgb, #f08c00 40%, var(--panel)); }
+.tl-overcard { margin: 6px 10px; padding: 10px 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, #f08c00 45%, var(--line)); background: var(--panel); box-shadow: 0 4px 14px rgba(16,24,40,.06); }
+.tl-overcard .oc-head { display: flex; align-items: center; justify-content: space-between; }
+.tl-overcard .oc-head b { font-size: 13.5px; }
+.tl-overcard .x { border: 0; background: none; font-size: 18px; color: var(--muted); cursor: pointer; line-height: 1; }
+.oc-bar { display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: var(--line-soft); margin: 8px 0 6px; }
+.oc-bar i { display: block; height: 100%; }
+.oc-bar .ev { background: var(--accent); }
+.oc-bar .tk { background: #f59f00; }
+.oc-bar .ov { background: repeating-linear-gradient(135deg, #fa5252 0 5px, #ffc9c9 5px 10px); }
+.oc-txt { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
+.oc-pick { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 4px; }
+.oc-pick label { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+.oc-pick small { color: var(--muted); }
+.oc-btns { display: flex; gap: 6px; flex-wrap: wrap; }

@@ -834,3 +834,26 @@ svg.ic {
 .m-prop b { display: block; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 120px; }
 .m-prop small { display: block; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 120px; }
 .m-prop .mp-btns { position: absolute; top: 5px; right: 6px; display: flex; gap: 4px; }
+
+/* 시안 ① 오늘 너무 많아요 — 기능용 기본 모양 (다듬기는 재미나이) */
+.d-range .m-over, .m-over { flex: none; font-size: 12px; font-weight: 700; color: #c2410c; background: #fff4e6; border: 1px solid #ffd8a8; padding: 4px 10px; border-radius: 999px; white-space: nowrap; min-height: 30px; }
+[data-theme="dark"] .d-range .m-over { color: #ffc078; background: color-mix(in srgb, #f08c00 18%, var(--panel)); border-color: color-mix(in srgb, #f08c00 40%, var(--panel)); }
+.m-overcard { margin: 8px 12px 4px; padding: 12px; border-radius: 14px; border: 1.5px solid color-mix(in srgb, #f08c00 55%, var(--line)); background: var(--panel); }
+.m-overcard .oc-head { display: flex; align-items: center; justify-content: space-between; }
+.m-overcard .oc-head b { font-size: 15px; }
+.m-overcard .x { border: 0; background: none; font-size: 22px; color: var(--muted); min-width: 36px; min-height: 36px; }
+.m-overcard .oc-bar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: var(--line-soft); margin: 8px 0 6px; }
+.m-overcard .oc-bar i { display: block; height: 100%; }
+.m-overcard .oc-bar .ev { background: var(--accent); }
+.m-overcard .oc-bar .tk { background: #f59f00; }
+.m-overcard .oc-bar .ov { background: repeating-linear-gradient(135deg, #fa5252 0 5px, #ffc9c9 5px 10px); }
+.m-overcard .oc-txt { margin: 0 0 10px; font-size: 12.5px; color: var(--muted); }
+.m-overcard .oc-pick { display: grid; gap: 2px; margin-bottom: 10px; }
+.m-overcard .oc-pick label { display: flex; align-items: center; gap: 8px; min-height: 40px; font-size: 14px; }
+.m-overcard .oc-pick input { width: 20px; height: 20px; }
+.m-overcard .oc-pick small { color: var(--muted); }
+.m-overcard .oc-btns { display: flex; gap: 8px; }
+.m-overcard .oc-btns .btn { min-height: 44px; padding: 0 16px; }
+.d-range .m-over.on { background: #ffe8cc; color: #c2410c; }
+[data-theme="dark"] .d-range .m-over.on { background: color-mix(in srgb, #f08c00 30%, var(--panel)); color: #ffc078; }
+@media (max-width: 400px) { .d-range .m-over .mo-w { display: none; } }
