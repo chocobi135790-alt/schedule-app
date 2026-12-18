@@ -779,6 +779,35 @@ svg.ic {
 [data-theme="dark"] .ic-p { color: color-mix(in srgb, var(--p, var(--muted)) 76%, #ffffff); }
 .m-fab svg { width: 26px; height: 26px; stroke: currentColor; fill: none; stroke-width: 2.2; stroke-linecap: round; }
 
+/* 모바일 내부 AI 드롭존 · 저장 카드 · 설정 검색창 아이콘을 파스텔 Duotone SVG로 통일 */
+#m-ai-drop .x { font-size: 0; color: transparent; }
+#m-ai-drop .x::before {
+  content: ''; width: 26px; height: 26px; display: block;
+  background: no-repeat center / contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237950f2' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath fill='%237950f2' fill-opacity='.22' stroke='none' d='M12 3l2.2 6.2L20.5 11l-6.3 1.8L12 19l-2.2-6.2L3.5 11l6.3-1.8z'/%3E%3Cpath d='M12 3l2.2 6.2L20.5 11l-6.3 1.8L12 19l-2.2-6.2L3.5 11l6.3-1.8z'/%3E%3Cpath d='M19 3v3M17.5 4.5h3'/%3E%3C/svg%3E");
+}
+#m-ai-drop.hot .x::before { filter: brightness(0) invert(1); }
+
+.d-card .d-ic {
+  width: 28px; height: 28px; flex: none; display: inline-grid; place-items: center;
+  font-size: 0; color: transparent; line-height: 0;
+}
+.d-card .d-ic::before {
+  content: ''; width: 22px; height: 22px; display: block;
+  background-repeat: no-repeat; background-position: center; background-size: contain;
+}
+[data-theme="dark"] .d-card .d-ic::before { filter: brightness(1.18); }
+.d-card:nth-of-type(1) .d-ic::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2337b24d' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath fill='%2337b24d' fill-opacity='.22' stroke='none' d='M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z'/%3E%3Cpath d='M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z'/%3E%3Cpath d='M17 21v-7H7v7M7 3v5h8'/%3E%3C/svg%3E");
+}
+.d-card:nth-of-type(2) .d-ic::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234c6ef5' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect fill='%234c6ef5' fill-opacity='.22' stroke='none' x='6' y='2.5' width='12' height='19' rx='2.5'/%3E%3Crect x='6' y='2.5' width='12' height='19' rx='2.5'/%3E%3Cpath d='M11 18h2'/%3E%3C/svg%3E");
+}
+.mo-search input {
+  padding-left: 36px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23737b88' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-3.5-3.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: 12px center; background-size: 16px 16px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
