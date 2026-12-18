@@ -1420,3 +1420,18 @@ body.drag-event:not(.tl-moving) .allday-wrap.empty { display: block; }
 .pal-item.dated .lbl small { font-size: 12px; color: var(--muted); }
 .pal-enter { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .pal-item.more .lbl { color: var(--accent); font-size: 12.5px; font-weight: 600; padding-left: 88px; }
+
+/* 시안 ③ D-day — 기능용 기본 모양 (다듬기는 재미나이) */
+.dd-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px 4px; }
+.dd-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.dd-chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex: none; }
+.dd-chip b { color: #e03131; font-weight: 800; font-variant-numeric: tabular-nums; }
+.dd-chip.today { border-color: #e03131; background: #fff5f5; }
+[data-theme="dark"] .dd-chip.today { background: color-mix(in srgb, #e03131 18%, var(--panel)); }
+.dd-more, .dd-add { font-size: 12px; color: var(--muted); background: none; border: 0; padding: 3px 6px; cursor: pointer; }
+.dd-add:hover, .dd-more:hover { color: var(--accent); }
+.dd-mark { font-size: 9.5px; font-weight: 800; color: #e03131; }
+.dd-field { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: -4px 0 12px; font-size: 13px; }
+.dd-opts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.dd-opts[hidden] { display: none; }
+.dd-opts select { margin-left: 4px; }

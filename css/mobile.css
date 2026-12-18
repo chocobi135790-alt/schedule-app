@@ -877,3 +877,15 @@ svg.ic {
 .fd-main b { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fd-main small { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fd-more { min-height: 40px; font-size: 13px; font-weight: 700; color: var(--accent); padding: 0 4px 0 88px; }
+
+/* 시안 ③ D-day — 기능용 기본 모양 (다듬기는 재미나이) */
+.m-dd { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 6px 12px 0; }
+.m-dd::-webkit-scrollbar { display: none; }
+.m-dd .dd-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font-size: 13px; color: var(--text); white-space: nowrap; }
+.m-dd .dd-chip i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.m-dd .dd-chip b { color: #e03131; font-weight: 800; }
+.m-dd .dd-chip.today { border-color: #e03131; background: #fff5f5; }
+[data-theme="dark"] .m-dd .dd-chip.today { background: color-mix(in srgb, #e03131 18%, var(--panel)); }
+.dd-tog { display: flex !important; flex-direction: row !important; align-items: center; gap: 8px; min-height: 40px; }
+.dd-tog input { width: 20px; height: 20px; }
+.dd-opts[hidden] { display: none; }

@@ -1125,6 +1125,29 @@
     </section>`;
   }
 
+  /* ───────── D-day: 일정에 dday { from: 보일 날(0=항상), since: 지난 날 세기 } ───────── */
+  const DD_FROM = [[7, '7일 전부터'], [30, '30일 전부터'], [100, '100일 전부터'], [0, '항상']];
+  function ddayItems() {
+    const today = todayStr();
+    const out = [];
+    for (const e of state.events) {
+      if (!e.dday) continue;
+      const from = e.dday.from == null ? 30 : e.dday.from;
+      const nx = nextOccurrence(e);
+      const diff = nx ? dayDiff(today, nx) : null;
+      if (nx && diff >= 0 && (from === 0 || diff <= from)) out.push({ e, ds: nx, lbl: diff === 0 ? 'D-day' : `D-${diff}`, k: diff });
+      else if (e.dday.since && e.date <= today) out.push({ e, ds: e.date, lbl: `D+${dayDiff(e.date, today)}`, k: 100000 + dayDiff(e.date, today), since: true });
+    }
+    return out.sort((a, b) => a.k - b.k);
+  }
+  function ddayLine() {
+    const items = ddayItems();
+    if (!items.length) return '';
+    const all = !!ui.ddAll;
+    const shown = all ? items : items.slice(0, 4);
+    return `<div class="dd-line">${shown.map((x) => `<button type="button" class="dd-chip ${x.k === 0 ? 'today' : ''}" data-dd="${x.e.id}" data-date="${x.ds}" style="--c:${x.e.color}" title="${esc(`${x.e.title} · ${formatDateKo(x.ds)}`)}"><i></i>${esc(x.e.title)} <b>${x.lbl}</b></button>`).join('')}${items.length > 4 ? `<button type="button" class="dd-more" data-dd-more>${all ? '접기' : `+${items.length - 4}`}</button>` : ''}<button type="button" class="dd-add" data-dd-add>＋ D-day 더하기</button></div>`;
+  }
+
   function renderCalendar(el) {
     const [y, m] = ui.viewMonth.split('-').map(Number);
     const ws = state.settings.weekStart;
@@ -1155,6 +1178,8 @@
       }
     }
 
+    const ddOn = {};
+    for (const x of ddayItems()) if (!x.since) ddOn[x.ds] = ddOn[x.ds] || x.lbl;
     let cells = '';
     for (let i = 0; i < 42; i++) {
       const { d, ds, evs } = days[i];
@@ -1186,7 +1211,7 @@
       cells += `<div class="${cls}" data-date="${ds}">
         <div class="cal-num">
           <span class="n">${d.getDate()}</span>${hol ? `<span class="hname" title="${esc(hol)}">${esc(hol)}</span>` : ''}
-          <span class="cal-r">${lunar ? `<span class="lunar" title="음력">${lunar}</span>` : ''}${taskCount ? `<span class="tcount" title="할 일 ${taskCount}개">✓${taskCount}</span>` : ''}</span>
+          <span class="cal-r">${ddOn[ds] ? `<span class="dd-mark">${ddOn[ds]}</span>` : ''}${lunar ? `<span class="lunar" title="음력">${lunar}</span>` : ''}${taskCount ? `<span class="tcount" title="할 일 ${taskCount}개">✓${taskCount}</span>` : ''}</span>
         </div>
         ${chips}${more}${dots}
       </div>`;
@@ -1203,12 +1228,23 @@
           <button class="nav-btn" data-act="next" title="다음 달">›</button>
         </div>
       </header>
+      ${ddayLine()}
       <div class="cal">
         <div class="cal-week">${heads}</div>
         <div class="cal-grid">${cells}</div>
       </div>
       ${dayAgenda(ui.selectedDate)}`;
 
+    for (const b of $$('[data-dd]', el)) b.onclick = () => {
+      const ds = b.dataset.date;
+      goDate(ds);
+      const inst = eventsOn(ds).find((x) => x.id === b.dataset.dd) || findEvent(state, b.dataset.dd);
+      if (inst) openEventModal(inst);
+    };
+    const ddm = el.querySelector('[data-dd-more]');
+    if (ddm) ddm.onclick = () => { ui.ddAll = !ui.ddAll; render(); };
+    const dda = el.querySelector('[data-dd-add]');
+    if (dda) dda.onclick = () => openEventModal({ date: todayStr(), start: null, end: null, dday: { from: 30 } }, true);
     el.querySelector('[data-act="prev"]').onclick = () => { ui.viewMonth = ymd(new Date(y, m - 2, 1)).slice(0, 7); render(); };
     el.querySelector('[data-act="next"]').onclick = () => { ui.viewMonth = ymd(new Date(y, m, 1)).slice(0, 7); render(); };
     dwellFlip(el.querySelector('[data-act="prev"]'));
@@ -2616,6 +2652,13 @@
           <span class="rep-hint muted-s"></span>
         </div>
       </div>
+      <div class="dd-field">
+        <label class="check"><input type="checkbox" name="dday" ${d.dday ? 'checked' : ''}> D-day로 달력 위에 보이기</label>
+        <span class="dd-opts" ${d.dday ? '' : 'hidden'}>
+          <label>보일 때 <select name="ddFrom">${DD_FROM.map(([v, l]) => `<option value="${v}" ${(d.dday && d.dday.from != null ? d.dday.from : 30) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+          <label class="check"><input type="checkbox" name="ddSince" ${d.dday && d.dday.since ? 'checked' : ''}> 지난 날도 세기 (D+100)</label>
+        </span>
+      </div>
       <label class="field"><span>장소</span><input type="text" name="location" value="${esc(d.location)}" placeholder="어디서? (예: 강남역)"></label>
       <div class="quick-links"><span>바로 찾아보기</span>
         <button type="button" data-link="naver-map">네이버 지도</button>
@@ -2644,6 +2687,7 @@
           f('end').value = toHM(Math.min(st + (+b.dataset.qdur), 24 * 60 - 1));
         };
       }
+      f('dday').onchange = () => { $('.dd-opts', m).hidden = !f('dday').checked; };
       const syncAllDay = () => $$('.tfield', m).forEach((x) => { x.style.opacity = f('allday').checked ? .35 : 1; x.querySelector('input').disabled = f('allday').checked; });
       f('allday').onchange = syncAllDay;
       const syncMulti = () => {
@@ -2704,6 +2748,7 @@
         const data = {
           title, date, endDate, start, end, location: f('location').value.trim(),
           color, memo: f('memo').value, props: readPropFields(m), repeat: readRepeat(),
+          dday: f('dday').checked ? { from: +f('ddFrom').value, since: f('ddSince').checked } : undefined,
         };
         closeModal();
         if (isNew) {

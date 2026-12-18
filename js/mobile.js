@@ -809,6 +809,22 @@
     });
   }
 
+  /* ───────── D-day (PC와 같은 규칙) ───────── */
+  const DD_FROM = [[7, '7일 전부터'], [30, '30일 전부터'], [100, '100일 전부터'], [0, '항상']];
+  function ddayItems() {
+    const today = todayStr();
+    const out = [];
+    for (const e of state.events) {
+      if (!e.dday) continue;
+      const from = e.dday.from == null ? 30 : e.dday.from;
+      const nx = nextOccurrence(e);
+      const diff = nx ? dayDiff(today, nx) : null;
+      if (nx && diff >= 0 && (from === 0 || diff <= from)) out.push({ e, ds: nx, lbl: diff === 0 ? 'D-day' : `D-${diff}`, k: diff });
+      else if (e.dday.since && e.date <= today) out.push({ e, ds: e.date, lbl: `D+${dayDiff(e.date, today)}`, k: 100000 + dayDiff(e.date, today), since: true });
+    }
+    return out.sort((a, b) => a.k - b.k);
+  }
+
   function renderDay() {
     const ds = ui.date;
     const cur = curRange();
@@ -888,6 +904,7 @@
 
     main.innerHTML = `
       <div class="d-head">
+        ${(() => { const dd = ddayItems(); return dd.length ? `<div class="m-dd">${dd.map((x) => `<button class="dd-chip ${x.k === 0 ? 'today' : ''}" data-dd="${x.e.id}" data-date="${x.ds}" style="--c:${x.e.color || COLORS[0]}"><i></i>${esc(x.e.title)} <b>${x.lbl}</b></button>`).join('')}</div>` : ''; })()}
         <div class="d-week">
           <button class="ws-nav" data-week="-7" aria-label="이전 주">‹</button>
           <div class="ws-viewport"><div class="ws-track">${weekStrip(ds, dates)}</div></div>
@@ -936,6 +953,12 @@
     if (fa) fa.onclick = () => acceptFill(ui.fill.items.map((x) => x.id));
     const fc = $('[data-fill-cancel]', main);
     if (fc) fc.onclick = () => { ui.fill = null; render(); };
+    for (const b of $$('[data-dd]', main)) b.onclick = () => {
+      const d2 = b.dataset.date;
+      setDate(d2); render();
+      const inst = eventsOn(d2).find((x) => x.id === b.dataset.dd) || state.events.find((x) => x.id === b.dataset.dd);
+      if (inst) openEventSheet(inst);
+    };
     const gt = $('[data-goto-tasks]', main);
     if (gt) gt.onclick = () => { ui.tab = 'tasks'; localStorage.setItem(TAB_KEY, 'tasks'); render(); };
     const co = $('[data-coach-ok]', main);
@@ -2003,9 +2026,14 @@ ${ask}
       <div class="loc-box"><label>장소 <input name="location" value="${esc(ev.location || '')}" placeholder="어디서? (예: 강남역)" autocomplete="off"></label>
         <div class="loc-sug"></div></div>
       <div class="color-box"><span class="lbl">색</span><div class="colors"></div></div>
-      <details class="adv more-f" ${ev.repeat || ev.memo ? 'open' : ''}><summary>반복 · 메모${ev.repeat ? ` <span class="pill">↻ ${esc(K.repeatLabel(ev.repeat, ev.seriesDate || ev.date || ui.date))}</span>` : ''}</summary>
+      <details class="adv more-f" ${ev.repeat || ev.memo || ev.dday ? 'open' : ''}><summary>반복 · 메모 · D-day${ev.repeat ? ` <span class="pill">↻ ${esc(K.repeatLabel(ev.repeat, ev.seriesDate || ev.date || ui.date))}</span>` : ''}</summary>
         <label>반복 <select name="repeat">${repeatOptions(ev.repeat, ev.seriesDate || ev.date || ui.date)}</select></label>
         <label>메모 <textarea name="memo" rows="3" placeholder="준비물, 링크 등">${esc(ev.memo || '')}</textarea></label>
+        <label class="dd-tog"><input type="checkbox" name="dday" ${ev.dday ? 'checked' : ''}> D-day로 오늘 화면 위에 보이기</label>
+        <div class="dd-opts" ${ev.dday ? '' : 'hidden'}>
+          <label>보일 때 <select name="ddFrom">${DD_FROM.map(([v, l]) => `<option value="${v}" ${(ev.dday && ev.dday.from != null ? ev.dday.from : 30) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+          <label class="dd-tog"><input type="checkbox" name="ddSince" ${ev.dday && ev.dday.since ? 'checked' : ''}> 지난 날도 세기 (D+100)</label>
+        </div>
       </details>
       <div class="sheet-actions">
         ${isNew ? '' : '<button class="btn danger" data-act="del">삭제</button>'}
@@ -2014,6 +2042,7 @@ ${ask}
         <button class="btn primary" data-act="save">저장</button>
       </div>`, (m) => {
       const f = (n) => $(`[name="${n}"]`, m);
+      f('dday').onchange = () => { $('.dd-opts', m).hidden = !f('dday').checked; };
       for (const b of $$('[data-qday]', m)) b.onclick = () => { f('date').value = shiftYmd(todayStr(), +b.dataset.qday); refresh(); };
       for (const b of $$('[data-qdur]', m)) b.onclick = () => {
         if (mode === 'allday') setMode('time');
@@ -2090,7 +2119,7 @@ ${ask}
         let end = ad ? null : f('end').value || '10:00';
         const endDate = mode === 'multi' && f('endDate').value > date ? f('endDate').value : null;
         if (!ad && !endDate && toMin(end) <= toMin(start)) end = toHM(Math.min(toMin(start) + 60, 23 * 60 + 59));
-        const changes = { title, date, endDate, start, end, location: f('location').value.trim(), color: pick, memo: f('memo').value, repeat: repeatFrom(f('repeat').value, date, curRep) };
+        const changes = { title, date, endDate, start, end, location: f('location').value.trim(), color: pick, memo: f('memo').value, repeat: repeatFrom(f('repeat').value, date, curRep), dday: f('dday').checked ? { from: +f('ddFrom').value, since: f('ddSince').checked } : undefined };
         if (!isNew && occ.repeat) {
           scopeSheet('반복 일정 수정', (scope) => changeOccurrence(occ, scope, changes, { one: '이 날만 바꿨습니다', after: '이 날부터 바꿨습니다', all: '반복 전체를 바꿨습니다' }[scope]));
           return;
