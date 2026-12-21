@@ -81,7 +81,7 @@
 
   function defaultSettings() {
     // smallHour: 숫자만 쓴 1~6시를 오전('am')/오후('pm')로, notify: 시작 몇 분 전 알림 (0=끔)
-    return { showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, dayEnd: 22, wrapHour: 21, focusMins: 25, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false, ranges: [], rangeButtons: null, startRange: null, myLayouts: [] };
+    return { showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, dayEnd: 22, wrapHour: 21, focusMins: 25, newDur: 60, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false, ranges: [], rangeButtons: null, startRange: null, myLayouts: [] };
   }
 
   // 처음 여는 사람은 빈 상태로 시작 (예시는 Ctrl+K → "예시 데이터 넣기")
@@ -524,7 +524,7 @@
   const PAGE_ROWS = {
     fav: ['theme', 'smallHour', 'notify', 'startRange', 'aiMode', 'resetAll'],
     screen: ['theme', 'rangeBtns', 'startRange', 'layout', 'dayStartHour', 'nowLine'],
-    date: ['showHolidays', 'lunar', 'weekStart', 'smallHour', 'dayEnd', 'focusMins'],
+    date: ['showHolidays', 'lunar', 'weekStart', 'smallHour', 'dayEnd', 'newDur', 'focusMins'],
     notify: ['notify', 'notifyPerm', 'wrapHour'],
   };
   // 찾기용: 줄 이름과 비슷한 말
@@ -543,6 +543,7 @@
     lunar: ['음력 날짜', '음력 1일 15일'],
     weekStart: ['한 주는 무슨 요일부터', '일요일 월요일 주 시작'],
     focusMins: ['집중 시간', '집중 타이머 뽀모도로 포커스 25분'],
+    newDur: ['새 일정 기본 길이', '일정 길이 기본 시간 1시간 30분 2시간 새 일정 시간표 클릭'],
     wrapHour: ['하루 마무리', '저녁 정리 마무리 남은 할 일 내일로 한 줄 일기 회고'],
     dayEnd: ['하루 끝 시간', '저녁 밤 잠 몇 시까지 너무 많아요 넘쳐요 빈 시간'],
     notifyPerm: ['컴퓨터 알림', '알림 허용 권한'],
@@ -617,6 +618,7 @@
       case 'showHolidays': return sRow(key, '공휴일 보이기', '대체공휴일도 빨간 날로 보여요', sTog('showHolidays', st.showHolidays));
       case 'lunar': return sRow(key, '음력 날짜', K.supportsLunar ? '달력 날짜 옆에 작게 보여요' : '이 브라우저는 음력 계산을 지원하지 않아요', sSel('lunar', [['off', '보이지 않기'], ['some', '1일·15일만'], ['all', '매일']], st.lunar));
       case 'wrapHour': return sRow(key, '하루 마무리', '저녁에 한 번, 남은 할 일을 내일로 넘기고 오늘 한 줄을 남겨요 (남은 할 일이 있을 때만)', sSel('wrapHour', [[0, '끄기'], [19, '저녁 7시'], [20, '저녁 8시'], [21, '저녁 9시'], [22, '밤 10시'], [23, '밤 11시']], st.wrapHour == null ? 21 : st.wrapHour));
+      case 'newDur': return sRow(key, '새 일정 기본 길이', '시간표 빈칸을 눌러 바로 쓸 때', sSel('newDur', [[30, '30분'], [60, '1시간'], [90, '1시간 30분'], [120, '2시간']], st.newDur || 60));
       case 'focusMins': return sRow(key, '집중 시간', '일정·할 일에서 "▶ 집중 시작"을 누르면 이만큼 세어요 (이 기기에서만)', sSel('focusMins', [[15, '15분'], [25, '25분'], [45, '45분'], [50, '50분']], st.focusMins || 25));
       case 'dayEnd': return sRow(key, '하루 끝 시간', '이 시각까지를 하루로 봐요 · "너무 많아요"와 빈 시간에 넣기 기준', sSel('dayEnd', [18, 19, 20, 21, 22, 23, 24].map((h) => [h, h === 24 ? '자정' : `${h}시`]), st.dayEnd || 22));
       case 'weekStart': return sRow(key, '한 주는 무슨 요일부터', '달력과 "주" 기간에 적용돼요', sSel('weekStart', [[0, '일요일'], [1, '월요일']], st.weekStart));
@@ -658,6 +660,7 @@
     on('dayEnd', (t) => set((s) => { s.settings.dayEnd = +t.value; }));
     on('wrapHour', (t) => set((s) => { s.settings.wrapHour = +t.value; }));
     on('focusMins', (t) => set((s) => { s.settings.focusMins = +t.value; }));
+    on('newDur', (t) => set((s) => { s.settings.newDur = +t.value; }));
     for (const b of $$('[data-go]', box)) {
       b.onclick = async () => {
         const go = b.dataset.go;
@@ -1913,7 +1916,7 @@
     for (const g of $$('.tl-gap', el)) {
       g.onclick = (e) => {
         e.stopPropagation();
-        openEventModal({ date: g.closest('.tl-col').dataset.date, start: g.dataset.gapS, end: g.dataset.gapE }, true);
+        if (e.detail === 0) openInline(g.closest('.tl-col').dataset.date, toMin(g.dataset.gapS), Math.min(toMin(g.dataset.gapS) + newDur(), toMin(g.dataset.gapE) + 60));
       };
     }
     for (const c of $$('.ad-col', el)) c.ondblclick = (e) => { if (e.target === c) openEventModal({ date: c.dataset.date, start: null, end: null }, true); };
@@ -1942,12 +1945,14 @@
       // 빈 곳 더블클릭 → 그 시간에 새 일정
       col.ondblclick = (e) => {
         if (e.target.closest('.tl-ev')) return;
-        const s = Math.floor(minuteAt(e.clientY) / 30) * 30;
-        openEventModal({ date: ds, start: toHM(s), end: toHM(s + 60) }, true);
+        if (ui.inline) { inlineToModal(); return; }
+        const s = minuteAt(e.clientY);
+        openEventModal({ date: ds, start: toHM(s), end: toHM(Math.min(s + newDur(), 24 * 60 - 1)) }, true);
       };
       // 빈 곳을 위아래로 끌면 그 시간 범위로 새 일정 (마우스·펜. 터치는 스크롤이 우선)
       col.onpointerdown = (e) => {
-        if (e.button !== 0 || e.pointerType === 'touch' || e.target.closest('.tl-ev')) return;
+        if (e.button !== 0 || e.pointerType === 'touch' || e.target.closest('.tl-ev, .tl-inline')) return;
+        const gapEl = e.target.closest('.tl-gap');
         const a = minuteAt(e.clientY), y0 = e.clientY;
         let ghost = null, s = a, en = a + SNAP, lastY = y0;
         if (col.setPointerCapture) col.setPointerCapture(e.pointerId);
@@ -1970,9 +1975,14 @@
         const finish = (cancel) => {
           col.onpointermove = null; col.onpointerup = null; col.onpointercancel = null;
           scroller.stop();
-          if (!ghost) return;
+          if (!ghost) {
+            // 한 번 클릭 → 그 자리에 바로 쓰기 (빈 시간 칸이면 그 빈 시간 처음부터)
+            if (cancel) return;
+            if (gapEl) { const gs = toMin(gapEl.dataset.gapS); openInline(ds, gs, gs + newDur()); } else openInline(ds, a, a + newDur());
+            return;
+          }
           ghost.remove();
-          if (!cancel) openEventModal({ date: ds, start: toHM(s), end: toHM(en) }, true);
+          if (!cancel) openInline(ds, s, en);
         };
         col.onpointerup = () => finish(false);
         col.onpointercancel = () => finish(true);
@@ -2016,6 +2026,8 @@
         }, { noTrash: true });
       };
     }
+
+    drawInline(el, true);
 
     // 일정 블록: 끌어서 시간·날짜 이동 (위아래 끝에 대면 저절로 넘어가고, 좌우 끝에 대고 있으면 이전·다음 기간으로,
     // 달력 칸에 놓으면 그 날 같은 시간으로), 아래 가장자리로 길이 조절, 클릭하면 편집
@@ -2074,6 +2086,83 @@
 
   /* ───────── 타임라인 일정 끌기 (화면 끝과 끝까지) ───────── */
   // 끄는 동안 타임라인 위·아래 끝에 대면 저절로 스크롤. onTick: 스크롤될 때마다 위치를 다시 계산
+  /* ───────── 시간표 바로 쓰기: 빈칸 한 번 클릭 → 입력칸, Enter 저장 · Esc 취소 · 밖을 누르면 (글이 있으면) 저장 ───────── */
+  const newDur = () => state.settings.newDur || 60;
+  function openInline(date, s, e) {
+    s = clamp(s, 0, 24 * 60 - SNAP);
+    e = clamp(Math.max(e, s + SNAP), s + SNAP, 24 * 60 - 1);
+    closeFloating();
+    ui.inline = { date, s, e, text: '' };
+    drawInline(document, true);
+  }
+  function inlineParts(text) {
+    // "@장소"는 장소로 (제목 뒤에 쓴 @부터 끝까지)
+    const at = text.lastIndexOf('@');
+    if (at > 0 && text.slice(at + 1).trim()) return { title: text.slice(0, at).trim(), location: text.slice(at + 1).trim() };
+    return { title: text.trim(), location: '' };
+  }
+  function closeInline() {
+    ui.inline = null;
+    for (const x of $$('.tl-inline')) x.remove();
+  }
+  function saveInline() {
+    const it = ui.inline;
+    if (!it) return;
+    const p = inlineParts(it.text || '');
+    closeInline();
+    if (!p.title) return;
+    const id = uid();
+    markJustAdded(id);
+    mutate(`${formatDateKo(it.date)} ${toHM(it.s)}에 "${p.title}" 추가`, (st) => st.events.push({
+      id, title: p.title, date: it.date, start: toHM(it.s), end: toHM(it.e), location: p.location, color: COLORS[0], memo: '',
+      props: {}, repeat: null, exdates: [],
+    }));
+  }
+  function inlineToModal() {
+    const it = ui.inline;
+    if (!it) return;
+    const p = inlineParts(it.text || '');
+    closeInline();
+    openEventModal({ date: it.date, start: toHM(it.s), end: toHM(it.e), title: p.title, location: p.location }, true);
+  }
+  function drawInline(root, focus) {
+    for (const x of $$('.tl-inline')) x.remove();
+    const it = ui.inline;
+    if (!it) return;
+    const col = $(`.tl-col[data-date="${it.date}"]`, root === document ? document : root);
+    if (!col) { ui.inline = null; return; }
+    const box = document.createElement('div');
+    box.className = 'tl-inline';
+    box.style.top = `${it.s / 60 * HOUR_PX}px`;
+    box.style.height = `${Math.max((it.e - it.s) / 60 * HOUR_PX - 2, 24)}px`;
+    box.innerHTML = `<span class="ti-time">${toHM(it.s)}–${toHM(it.e)}</span><input type="text" class="ti-in" placeholder="제목 · @장소" aria-label="${toHM(it.s)} 새 일정 제목" autocomplete="off">`;
+    if ((it.e - it.s) / 60 * HOUR_PX < 36) box.classList.add("short");
+    col.appendChild(box);
+    const inp = $('.ti-in', box);
+    inp.value = it.text || '';
+    inp.oninput = () => { if (ui.inline) ui.inline.text = inp.value; };
+    inp.onkeydown = (ev) => {
+      if (ev.isComposing || ev.keyCode === 229) return;
+      if (ev.key === 'Enter') { ev.preventDefault(); saveInline(); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeInline(); }
+      else if (ev.key === 'Tab') { ev.preventDefault(); inlineToModal(); }
+    };
+    // 밖을 누르면: 글이 있으면 저장, 없으면 닫기 (다른 창으로 잠깐 간 것은 그대로 둠)
+    inp.onblur = () => setTimeout(() => {
+      if (!ui.inline || !box.isConnected || document.activeElement === inp || !document.hasFocus()) return;
+      if ((ui.inline.text || '').trim()) saveInline(); else closeInline();
+    }, 0);
+    if (focus) {
+      const sc = col.closest('.tl-scroll');
+      if (sc) {
+        const top = box.offsetTop, bottom = top + box.offsetHeight;
+        if (top < sc.scrollTop + 8) sc.scrollTop = Math.max(0, top - 40);
+        else if (bottom > sc.scrollTop + sc.clientHeight - 8) sc.scrollTop = bottom - sc.clientHeight + 40;
+      }
+      inp.focus({ preventScroll: true });
+    }
+  }
+
   function edgeScroller(onTick) {
     let x = null, y = null, raf = 0;
     const loop = () => {
