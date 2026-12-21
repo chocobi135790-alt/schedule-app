@@ -61,7 +61,7 @@
     s.notes = Array.isArray(s.notes) ? s.notes : [];
     s.trash = Array.isArray(s.trash) ? s.trash : [];
     s.tomb = s.tomb && typeof s.tomb === 'object' ? s.tomb : {};
-    s.settings = Object.assign({ showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, dayEnd: 22, wrapHour: 21, focusMins: 25, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false }, s.settings || {});
+    s.settings = Object.assign({ showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, dayEnd: 22, wrapHour: 21, focusMins: 25, newDur: 60, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false }, s.settings || {});
     return s;
   }
   function load() {
@@ -1075,7 +1075,6 @@
     for (const b of $$('[data-range]', main)) b.onclick = () => setRange(b.dataset.range);
     $('[data-act="ranges"]', main).onclick = () => openRangesSheet();
     for (const b of $$('[data-dh]', main)) b.onclick = () => { setDate(b.dataset.dh); setRange('d1'); };
-    for (const g of $$('.m-gap', main)) g.onclick = (e) => { e.stopPropagation(); openEventSheet({ date: ds, start: g.dataset.gapS, end: g.dataset.gapE }, true); };
     document.body.classList.remove('m-scrolled');
     main.onscroll = () => { document.body.classList.toggle('m-scrolled', ui.tab === 'day' && main.scrollTop > 48 && multi); };
     bindWeekSwipe($('.ws-viewport', main));
@@ -1098,14 +1097,118 @@
         };
       });
     }
-    // 빈 시간 누르면 그 시간에 새 일정
+    // 빈 시간: 첫 탭은 "＋ 10:00" 자리표시, 같은 자리를 한 번 더 누르면 그 자리에서 바로 쓰기
     $('.d-cols', main).onclick = (e) => {
-      if (e.target.closest('.d-ev') || suppressClick) return;
+      if (e.target.closest('.d-ev, .m-inline') || suppressClick) return;
+      if (e.target.closest('.m-slot')) { openInlineM(); return; }
       const colEl = e.target.closest('.d-col');
       const y = e.clientY - $('.d-cols', main).getBoundingClientRect().top;
-      const s = clamp(Math.floor(y / HOUR * 2) * 30, 0, 23 * 60);
-      openEventSheet({ date: colEl ? colEl.dataset.date : ds, start: toHM(s), end: toHM(Math.min(s + 60, 23 * 60 + 59)) }, true);
+      const s = clamp(Math.floor(y / HOUR * 2) * 30, 0, 23 * 60 + 30);
+      tapSlot(colEl ? colEl.dataset.date : ds, s);
     };
+    drawSlotM(true);
+  }
+
+  /* ───────── 시간표 바로 쓰기 (폰) ───────── */
+  const newDur = () => state.settings.newDur || 60;
+  function slotHost(date) {
+    const cols = $('.d-cols', main);
+    if (!cols) return null;
+    return cols.classList.contains('multi') ? $(`.d-col[data-date="${date}"]`, cols) : (date === ui.date ? cols : null);
+  }
+  function tapSlot(date, s) {
+    if (ui.inline) { finishInlineM(); return; }
+    if (ui.slot && ui.slot.date === date && ui.slot.s === s) { openInlineM(); return; }
+    ui.slot = { date, s };
+    drawSlotM();
+  }
+  function openInlineM() {
+    const sl = ui.slot;
+    if (!sl) return;
+    ui.slot = null;
+    ui.inline = { date: sl.date, s: sl.s, e: Math.min(sl.s + newDur(), 24 * 60 - 1), text: '' };
+    drawSlotM(true);
+  }
+  function inlineParts(text) {
+    const at = text.lastIndexOf('@');
+    if (at > 0 && text.slice(at + 1).trim()) return { title: text.slice(0, at).trim(), location: text.slice(at + 1).trim() };
+    return { title: text.trim(), location: '' };
+  }
+  function closeInlineM() {
+    ui.inline = null;
+    for (const x of $$('.m-inline, .m-slot')) x.remove();
+  }
+  function finishInlineM() {
+    const it = ui.inline;
+    if (!it) return;
+    const p = inlineParts(it.text || '');
+    closeInlineM();
+    if (!p.title) return;
+    const id = uid();
+    mutate(`${toHM(it.s)} "${p.title}" 추가`, (s) => s.events.push({
+      id, title: p.title, date: it.date, start: toHM(it.s), end: toHM(it.e), location: p.location, color: COLORS[0], memo: '',
+      props: {}, repeat: null, exdates: [],
+    }));
+  }
+  function drawSlotM(focus) {
+    for (const x of $$('.m-inline, .m-slot')) x.remove();
+    if (ui.tab !== 'day') return;
+    if (ui.slot) {
+      const host = slotHost(ui.slot.date);
+      if (!host) { ui.slot = null; return; }
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'm-slot';
+      b.style.top = `${ui.slot.s / 60 * HOUR}px`;
+      b.style.height = `${Math.max(newDur() / 60 * HOUR - 2, 44)}px`;
+      b.innerHTML = `<span>＋ ${toHM(ui.slot.s)}</span>`;
+      b.setAttribute('aria-label', `${toHM(ui.slot.s)}에 새 일정 (한 번 더 누르기)`);
+      host.appendChild(b);
+      return;
+    }
+    const it = ui.inline;
+    if (!it) return;
+    const host = slotHost(it.date);
+    if (!host) { ui.inline = null; return; }
+    const box = document.createElement('div');
+    box.className = 'm-inline';
+    box.style.top = `${it.s / 60 * HOUR}px`;
+    box.style.minHeight = `${Math.max((it.e - it.s) / 60 * HOUR - 2, 48)}px`;
+    box.innerHTML = `<span class="mi-time">${toHM(it.s)}–${toHM(it.e)}</span><div class="mi-row"><input type="text" class="mi-in" placeholder="제목 · @장소" enterkeyhint="done" autocomplete="off" aria-label="${toHM(it.s)} 새 일정 제목"><button type="button" class="mi-more">자세히</button></div>`;
+    host.appendChild(box);
+    const inp = $('.mi-in', box);
+    inp.value = it.text || '';
+    inp.oninput = () => { if (ui.inline) ui.inline.text = inp.value; };
+    inp.onkeydown = (ev) => {
+      if (ev.isComposing || ev.keyCode === 229) return;
+      if (ev.key === 'Enter') { ev.preventDefault(); finishInlineM(); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); closeInlineM(); }
+    };
+    const more = $('.mi-more', box);
+    more.onpointerdown = (ev) => ev.preventDefault(); // 누르는 순간 입력칸이 닫히지 않게
+    more.onclick = (ev) => {
+      ev.stopPropagation();
+      const p = inlineParts((ui.inline && ui.inline.text) || '');
+      closeInlineM();
+      openEventSheet({ date: it.date, start: toHM(it.s), end: toHM(it.e), title: p.title, location: p.location }, true);
+    };
+    // 밖을 누르면: 글이 있으면 저장, 없으면 닫기
+    inp.onblur = () => setTimeout(() => {
+      if (!ui.inline || !box.isConnected || document.activeElement === inp || !document.hasFocus()) return;
+      finishInlineM();
+    }, 0);
+    if (focus) {
+      inp.focus({ preventScroll: true });
+      const show = () => { if (box.isConnected) box.scrollIntoView({ block: 'center' }); };
+      show();
+      // 키보드가 올라오면 다시 보이게
+      if (window.visualViewport) {
+        const vv = window.visualViewport;
+        const onR = () => { show(); vv.removeEventListener('resize', onR); };
+        vv.addEventListener('resize', onR);
+        setTimeout(() => vv.removeEventListener('resize', onR), 1500);
+      }
+    }
   }
 
   // AI에게 넘길 일정 설명
@@ -1582,6 +1685,7 @@
           ${sRow('smallHour', '오전·오후 없이 쓴 1~6시', `예: "3시" → ${st.smallHour === 'am' ? '오전 3:00' : '오후 3:00'} · 치과·회의 같은 말이 있으면 오후, 기상·공항이면 오전`, sSel('smallHour', [['am', '오전'], ['pm', '오후']], st.smallHour))}
           ${sRow('weekStart', '한 주는 무슨 요일부터', '주간 칸과 달력', sSel('weekStart', [[0, '일요일'], [1, '월요일']], st.weekStart))}
           ${sRow('wrapHour', '하루 마무리', '저녁에 한 번, 남은 할 일을 내일로 넘기고 오늘 한 줄을 남겨요 <button class="link" data-act="wrap-now">지금 열기</button>', sSel('wrapHour', [[0, '끄기'], [19, '저녁 7시'], [20, '저녁 8시'], [21, '저녁 9시'], [22, '밤 10시'], [23, '밤 11시']], st.wrapHour == null ? 21 : st.wrapHour))}
+          ${sRow('newDur', '새 일정 기본 길이', '시간표 빈칸을 눌러 바로 쓸 때 · ＋ 새 일정', sSel('newDur', [[30, '30분'], [60, '1시간'], [90, '1시간 30분'], [120, '2시간']], st.newDur || 60))}
           ${sRow('focusMins', '집중 시간', '일정·할 일 창의 "▶ 집중 시작"이 세는 시간 (이 기기에서만)', sSel('focusMins', [[15, '15분'], [25, '25분'], [45, '45분'], [50, '50분']], st.focusMins || 25))}
           ${sRow('dayEnd', '하루 끝 시간', '이 시각까지를 하루로 봐요 · "너무 많아요"와 빈 시간에 넣기 기준', sSel('dayEnd', [18, 19, 20, 21, 22, 23, 24].map((h) => [h, h === 24 ? '자정' : `${h}시`]), st.dayEnd || 22))}
           ${sRow('showHolidays', '공휴일 보이기', '대체공휴일도 빨간 날로', sTog('showHolidays', st.showHolidays))}
@@ -1683,7 +1787,7 @@
       if (!confirm('설정을 처음 상태로 되돌릴까요?\n일정·할 일·분류·루틴은 그대로예요.')) return;
       mutate('설정을 처음 상태로 되돌렸습니다', (s) => {
         const keep = { ranges: s.settings.ranges, myLayouts: s.settings.myLayouts, notifyExtra: s.settings.notifyExtra };
-        s.settings = Object.assign({ showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, dayEnd: 22, wrapHour: 21, focusMins: 25, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false, ranges: [], rangeButtons: null, startRange: null, myLayouts: [] }, keep);
+        s.settings = Object.assign({ showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, dayEnd: 22, wrapHour: 21, focusMins: 25, newDur: 60, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false, ranges: [], rangeButtons: null, startRange: null, myLayouts: [] }, keep);
       });
       applyTheme();
     });
@@ -1692,6 +1796,7 @@
     f('dayEnd').onchange = (e) => mutate(null, (s) => { s.settings.dayEnd = +e.target.value; });
     f('wrapHour').onchange = (e) => mutate(null, (s) => { s.settings.wrapHour = +e.target.value; });
     f('focusMins').onchange = (e) => mutate(null, (s) => { s.settings.focusMins = +e.target.value; });
+    f('newDur').onchange = (e) => mutate(null, (s) => { s.settings.newDur = +e.target.value; });
     const wn = $('[data-act="wrap-now"]', main);
     if (wn) wn.onclick = () => openWrap();
     f('showHolidays').onchange = (e) => mutate(null, (s) => { s.settings.showHolidays = e.target.checked; });
@@ -1839,7 +1944,7 @@
   function newSlot(date) {
     let h = 9;
     if (date === todayStr()) { const n = new Date(); h = Math.min(n.getHours() + 1, 23); }
-    return { start: toHM(h * 60), end: toHM(Math.min(h * 60 + 60, 24 * 60 - 1)) };
+    return { start: toHM(h * 60), end: toHM(Math.min(h * 60 + newDur(), 24 * 60 - 1)) };
   }
   function openAdd(date = ui.date) {
     if (ui.tab === 'tasks') openTaskSheet({ date: null }, true);

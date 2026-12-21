@@ -930,3 +930,29 @@ body.has-focus .m-toast { bottom: calc(var(--tabs) + 84px); }
 /* 가: 입력칸 미리보기 — 쓴 말에서 찾은 것은 진하게, 장소 빈칸은 흐리게 */
 .m-quick-preview span.hit { background: var(--accent-weak); color: var(--accent); font-weight: 700; }
 .m-quick-preview span.ghost { background: transparent; border: 1px dashed var(--line); color: var(--faint); }
+
+/* 시간표 바로 쓰기: 첫 탭 자리표시, 두 번째 탭 입력칸 */
+.m-slot {
+  position: absolute; left: 4px; right: 4px; z-index: 4;
+  display: flex; align-items: flex-start; justify-content: flex-start; padding: 6px 8px;
+  border: 1.5px dashed var(--accent); border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent);
+  font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.m-inline {
+  position: absolute; left: 4px; right: 4px; z-index: 6;
+  display: flex; flex-direction: column; gap: 2px; padding: 4px 6px 4px 8px;
+  background: var(--panel); border: 1.5px solid var(--accent); border-radius: 8px;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.m-inline .mi-time { font-size: 12px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+.m-inline .mi-row { display: flex; align-items: center; gap: 6px; }
+.m-inline .mi-in {
+  flex: 1; min-width: 0; height: 36px; border: 0; outline: 0; background: transparent; padding: 0;
+  font: inherit; font-size: 16px; font-weight: 600; color: var(--text);
+}
+.m-inline .mi-in::placeholder { color: var(--muted); font-weight: 500; }
+.m-inline .mi-more {
+  flex: none; min-height: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--muted); font-size: 13px; font-weight: 600;
+}

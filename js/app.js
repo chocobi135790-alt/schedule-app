@@ -1952,7 +1952,6 @@
       // 빈 곳을 위아래로 끌면 그 시간 범위로 새 일정 (마우스·펜. 터치는 스크롤이 우선)
       col.onpointerdown = (e) => {
         if (e.button !== 0 || e.pointerType === 'touch' || e.target.closest('.tl-ev, .tl-inline')) return;
-        const gapEl = e.target.closest('.tl-gap');
         const a = minuteAt(e.clientY), y0 = e.clientY;
         let ghost = null, s = a, en = a + SNAP, lastY = y0;
         if (col.setPointerCapture) col.setPointerCapture(e.pointerId);
@@ -1976,9 +1975,8 @@
           col.onpointermove = null; col.onpointerup = null; col.onpointercancel = null;
           scroller.stop();
           if (!ghost) {
-            // 한 번 클릭 → 그 자리에 바로 쓰기 (빈 시간 칸이면 그 빈 시간 처음부터)
-            if (cancel) return;
-            if (gapEl) { const gs = toMin(gapEl.dataset.gapS); openInline(ds, gs, gs + newDur()); } else openInline(ds, a, a + newDur());
+            // 한 번 클릭 → 누른 자리에 바로 쓰기 (점선 빈 시간 칸 위도 누른 자리)
+            if (!cancel) openInline(ds, a, a + newDur());
             return;
           }
           ghost.remove();
