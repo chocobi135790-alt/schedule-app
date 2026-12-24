@@ -1640,3 +1640,11 @@ body.has-focus .toast { bottom: 76px; }
 [data-theme="dark"] .tl-ev .fc-on { color: #8ce99a; }
 /* 오늘 숫자는 주말·공휴일이어도 흰색 */
 .cal-cell.today .cal-num .n, .cal-cell.today.sun .cal-num .n, .cal-cell.today.sat .cal-num .n { color: #fff; }
+/* 일정 | 기록 화면 전환 */
+.scr-seg { display: inline-flex; flex: none; gap: 3px; padding: 3px; border-radius: 10px; background: var(--line-soft); }
+.scr-seg button { height: 32px; padding: 0 14px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 14px; font-weight: 600; }
+.scr-seg button.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .1); }
+body.on-records #board, #records[hidden] { display: none; }
+body.on-records .quick { visibility: hidden; }
+body.on-records #btn-layout { display: none; }
+@media (max-width: 700px) { .scr-seg { order: 1; } body.on-records .quick { display: none; } body.on-records #records { height: auto; } }

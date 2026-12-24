@@ -90,7 +90,7 @@ input, select, textarea { font: inherit; font-size: 16px; color: inherit; }
 
 /* 아래 탭 */
 .m-tabs {
-  flex: none; display: grid; grid-template-columns: repeat(4, 1fr);
+  flex: none; display: grid; grid-template-columns: repeat(5, 1fr);
   height: var(--tabs); padding-bottom: env(safe-area-inset-bottom);
   background: var(--panel); border-top: 1px solid var(--line);
 }

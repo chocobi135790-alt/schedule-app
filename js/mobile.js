@@ -5,6 +5,7 @@
   const P = window.QuickParser;
   const K = window.Korean;
   const S = window.ScheduleSync;
+  const RD = window.ScheduleRecords && S.TRASH_KEYS ? window.ScheduleRecords : null; // 기록 (PC와 같은 파일)
   const { pad, ymd, parseYmd, addDays, toHM, toMin, formatDateKo, WD_NAMES } = P.util;
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
@@ -58,6 +59,7 @@
     s.events = Array.isArray(s.events) ? s.events : [];
     s.tasks = Array.isArray(s.tasks) ? s.tasks : [];
     s.notes = Array.isArray(s.notes) ? s.notes : [];
+    if (RD) RD.fill(s);
     s.trash = Array.isArray(s.trash) ? s.trash : [];
     s.tomb = s.tomb && typeof s.tomb === 'object' ? s.tomb : {};
     s.settings = Object.assign({ showHolidays: true, lunar: 'some', weekStart: 0, dayStartHour: 8, dayEnd: 22, wrapHour: 21, focusMins: 25, newDur: 60, theme: 'system', smallHour: 'am', notify: 10, notifyExtra: [], nowLine: false }, s.settings || {});
@@ -94,6 +96,7 @@
     const saved = save();
     render();
     if (label && saved) toast(label, true, removed.length ? 8000 : 4000);
+    return saved;
   }
   function undo() {
     const r = undoLog && undoLog.undo(state);
@@ -207,7 +210,7 @@
 
   /* ───────── 화면 상태 ───────── */
   const ui = {
-    tab: ['day', 'month', 'tasks', 'more'].includes(localStorage.getItem(TAB_KEY)) ? localStorage.getItem(TAB_KEY) : 'day',
+    tab: ['day', 'month', 'tasks', 'rec', 'more'].includes(localStorage.getItem(TAB_KEY)) ? localStorage.getItem(TAB_KEY) : 'day',
     date: todayStr(),
     month: todayStr().slice(0, 7),
     taskFilter: 'open',
@@ -519,7 +522,7 @@
         if (!Array.isArray(data.events) || !Array.isArray(data.tasks)) throw new Error('일정 파일이 아니에요');
       } catch (e) { toast(`불러올 수 없어요: ${e.message}`); return; }
       openSheet(`<h3 class="sh-title">저장한 파일 불러오기</h3>
-        <p class="muted">${esc(file.name)} · 일정 ${data.events.length}개, 할 일 ${data.tasks.length}개</p>
+        <p class="muted">${esc(file.name)} · 일정 ${data.events.length}개, 할 일 ${data.tasks.length}개${(data.records || []).length ? `, 기록 ${data.records.length}개` : ''}</p>
         <button class="btn primary wide" data-mode="merge">합치기 (지금 일정은 두고 더하기)</button>
         <button class="btn wide" data-mode="replace">변경 (지금 일정을 파일 내용으로)</button>
         <button class="btn ghost wide" data-close>취소</button>`, (m) => {
@@ -528,7 +531,11 @@
           const replace = b.dataset.mode === 'replace';
           mutate(replace ? '파일 내용으로 바꿨어요' : '파일을 합쳤어요', (s) => {
             const next = withDefaults(replace ? JSON.parse(JSON.stringify(data)) : S.merge(JSON.parse(JSON.stringify(s)), data));
+            const lines = s.notes; // 지금의 오늘 한 줄 (기록 화면에 일지로 보임)
             for (const k of ['events', 'tasks', 'notes', 'props', 'templates', 'settings']) if (next[k] !== undefined) s[k] = next[k];
+            // 기록이 생기기 전의 파일이면 지금 기록을 그대로 둠
+            if (RD) for (const k of ['records', 'recordTypes']) if (!replace || Array.isArray(data[k])) s[k] = next[k];
+            if (RD && replace && !Array.isArray(data.records)) s.notes = [...lines, ...s.notes.filter((n) => !lines.some((x) => x.date === n.date))];
           });
         };
       });
@@ -548,14 +555,14 @@
     } else if (ui.tab === 'month') {
       const [y, m] = ui.month.split('-').map(Number);
       title.innerHTML = `${y}년 ${m}월<span class="caret" aria-hidden="true">▾</span>`;
-    } else title.textContent = ui.tab === 'tasks' ? '할 일' : '더보기';
+    } else title.textContent = { tasks: '할 일', rec: '기록' }[ui.tab] || '더보기';
     $('#m-today').hidden = !(ui.tab === 'day' || ui.tab === 'month') || (ui.date === today && ui.month === today.slice(0, 7));
-    $('#m-quick').hidden = ui.tab === 'more';
+    $('#m-quick').hidden = ui.tab === 'more' || ui.tab === 'rec';
     $('#m-quick-in').placeholder = ui.tab === 'tasks' ? '할 일 추가' : '말하듯 쓰세요 — 날짜 · 시간 · @장소';
     updateTrashBtn();
     $('#m-fab').hidden = ui.tab === 'more';
-    $('#m-fab').setAttribute('aria-label', ui.tab === 'tasks' ? '새 할 일' : '새 일정');
-    ({ day: renderDay, month: renderMonth, tasks: renderTasks, more: renderMore })[ui.tab]();
+    $('#m-fab').setAttribute('aria-label', { tasks: '새 할 일', rec: '새 기록' }[ui.tab] || '새 일정');
+    ({ day: renderDay, month: renderMonth, tasks: renderTasks, rec: () => REC.render(main), more: renderMore })[ui.tab]();
     updateQuickPreview();
   }
 
@@ -717,7 +724,7 @@
       <div class="wr-list">${left.map((t) => `<div class="wr-row" data-wr="${t.id}"><span class="wr-t">${esc(t.title)}${t.date < today ? ` <small>${esc(whenText(t.date).split(' · ')[0])}부터</small>` : ''}</span>
         <span class="wr-btns"><button class="btn" data-c="tmr">내일로</button><label class="btn wr-dbtn" data-c="date"><span>날짜</span><input type="date" class="wr-date" aria-label="옮길 날짜"></label></span></div>`).join('')}</div>
       <label class="wr-note">오늘 한 줄 <input name="note" maxlength="200" placeholder="오늘 어땠나요?" value="${esc(note ? note.text : '')}"></label>
-      <button class="btn primary wide" data-act="finish">마무리하고 내일 보기 →</button>
+      <button class="btn primary wide" data-act="finish">마무리하고 내일 보기 →</button>${RD ? '<button class="btn wide" data-act="write">마무리하고 기록 쓰기</button>' : ''}
       <p class="muted wr-next">${first ? `내일 첫 일정 ${esc(first.start)} ${esc(first.title)}` : '내일은 아직 일정이 없어요'} · <button class="link" data-close>나중에</button></p>`, (m) => {
       const paint = () => {
         for (const r of $$('[data-wr]', m)) {
@@ -735,7 +742,7 @@
         $('.wr-date', r).onchange = (e) => { if (e.target.value) pick[id] = `date:${e.target.value}`; paint(); };
       }
       paint();
-      $('[data-act="finish"]', m).onclick = () => {
+      const finish = (then) => {
         const text = $('[name="note"]', m).value.trim();
         const moves = Object.entries(pick).filter(([, c]) => c);
         closeSheet();
@@ -744,8 +751,11 @@
           s.notes = (s.notes || []).filter((x) => x.date !== today);
           if (text) s.notes.push({ id: `n${today}`, date: today, text });
         });
-        setDate(tmr); ui.tab = 'day'; render();
+        then();
       };
+      $('[data-act="finish"]', m).onclick = () => finish(() => { setDate(tmr); ui.tab = 'day'; render(); });
+      const wr = $('[data-act="write"]', m);
+      if (wr) wr.onclick = () => finish(() => REC.write({ date: today, type: RD.DIARY }));
     });
   }
 
@@ -856,24 +866,25 @@
     const locCount = {};
     for (const x of evs) if (x.e.location) locCount[x.e.location] = (locCount[x.e.location] || 0) + 1;
     const locs = Object.entries(locCount).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([l]) => l);
-    return { up, past, tasks, locs, total: evs.length + tasks.length };
+    const recs = RD ? RD.search(state, query) : [];
+    return { up, past, tasks, recs, locs, total: evs.length + tasks.length + recs.length };
   }
   function openSearch() {
     const view = { q: '', filter: 'all', expanded: new Set() };
-    openSheet(`<h2>일정 찾기</h2>
+    openSheet(`<h2>찾기</h2>
       <input class="big" name="find" type="search" placeholder="제목·장소·메모 (예: 치과)" enterkeyhint="search" autocomplete="off">
       <div class="fd-chips" hidden></div>
-      <div class="fd-list"><p class="muted fd-empty">찾을 말을 쓰면 다가오는 일정 · 할 일 · 지난 일정으로 묶어 보여 줘요</p></div>`, (m) => {
+      <div class="fd-list"><p class="muted fd-empty">일정 · 할 일 · 기록을 함께 찾아요</p></div>`, (m) => {
       const input = $('[name="find"]', m);
       const chipsEl = $('.fd-chips', m), listEl = $('.fd-list', m);
       const draw = () => {
         const q = view.q.trim();
-        if (!q) { chipsEl.hidden = true; listEl.innerHTML = '<p class="muted fd-empty">찾을 말을 쓰면 다가오는 일정 · 할 일 · 지난 일정으로 묶어 보여 줘요</p>'; return; }
+        if (!q) { chipsEl.hidden = true; listEl.innerHTML = '<p class="muted fd-empty">일정 · 할 일 · 기록을 함께 찾아요</p>'; return; }
         const H = searchHits(q);
-        if (!H.total) { chipsEl.hidden = true; listEl.innerHTML = `<p class="muted fd-empty">"${esc(q)}"(이)가 들어간 일정·할 일이 없어요</p>`; return; }
+        if (!H.total) { chipsEl.hidden = true; listEl.innerHTML = `<p class="muted fd-empty">"${esc(q)}"(이)가 들어간 것이 없어요</p>`; return; }
         const evN = H.up.length + H.past.length;
-        const chips = [['all', `전체 ${H.total}`], ['ev', `일정 ${evN}`], ['task', `할 일 ${H.tasks.length}`], ...H.locs.map((l) => [`loc:${l}`, `장소: ${l}`])]
-          .filter(([k]) => k === 'all' || (k === 'ev' ? evN : k === 'task' ? H.tasks.length : true));
+        const chips = [['all', `전체 ${H.total}`], ['ev', `일정 ${evN}`], ['task', `할 일 ${H.tasks.length}`], ['rec', `기록 ${H.recs.length}`], ...H.locs.map((l) => [`loc:${l}`, `장소: ${l}`])]
+          .filter(([k]) => k === 'all' || (k === 'ev' ? evN : k === 'task' ? H.tasks.length : k === 'rec' ? H.recs.length : true));
         if (!chips.some(([k]) => k === view.filter)) view.filter = 'all';
         chipsEl.hidden = false;
         chipsEl.innerHTML = chips.map(([k, l]) => `<button class="fd-chip ${view.filter === k ? 'on' : ''}" data-f="${esc(k)}">${esc(l)}</button>`).join('');
@@ -882,14 +893,17 @@
         const cap = (key, list) => { const n = view.expanded.has(key) ? list.length : f === 'all' ? 3 : 8; return [list.slice(0, n), list.length - n]; };
         const evRow = ({ e, ds }) => `<button class="fd-row" data-ev="${e.id}" data-date="${ds}"><span class="fd-date"><b>${mdW(ds)}</b><small>${relDay(ds)}</small></span><span class="fd-bar" style="--c:${e.color || COLORS[0]}"></span><span class="fd-main"><b>${esc(e.title)}</b><small>${e.repeat ? '↻ ' : ''}${e.start ? `${e.start}${e.end ? `–${e.end}` : ''}` : '하루 종일'}${e.location ? ` · ${esc(e.location)}` : ''}</small></span></button>`;
         const tkRow = (t) => `<button class="fd-row" data-tk="${t.id}"><span class="fd-date">${t.date ? `<b>${mdW(t.date)}</b><small>${relDay(t.date)}</small>` : '<b>—</b>'}</span><span class="fd-bar" style="--c:${t.done ? '#adb5bd' : '#2f9e44'}"></span><span class="fd-main"><b>${esc(t.title)}</b><small>${t.done ? '끝냄' : '할 일'}</small></span></button>`;
+        const rcRow = (r) => { const t = RD.typeOf(state, r.type); return `<button class="fd-row" data-rec="${esc(r.id)}"><span class="fd-date"><b>${mdW(r.date)}</b><small>${relDay(r.date)}</small></span><span class="fd-bar" style="--c:${RD.safeColor(t.color)}"></span><span class="fd-main"><b>${esc(RD.titleOf(r, t))}</b><small>기록 · ${esc(t.name)}</small></span></button>`; };
         const sec = (name, key, list, row) => {
           if (!list.length) return '';
           const [shown, more] = cap(key, list);
           return `<h3 class="fd-group">${name}</h3>${shown.map(row).join('')}${more > 0 ? `<button class="fd-more" data-more="${key}">더 보기 (${more}개 더)</button>` : ''}`;
         };
-        listEl.innerHTML = (f === 'task' ? '' : sec('다가오는 일정', 'up', byLoc(H.up), evRow))
+        listEl.innerHTML = (f === 'task' || f === 'rec' ? '' : sec('다가오는 일정', 'up', byLoc(H.up), evRow))
           + (f === 'all' || f === 'task' ? sec('할 일', 'task', H.tasks, tkRow) : '')
-          + (f === 'task' ? '' : sec('지난 일정', 'past', byLoc(H.past), evRow));
+          + (f === 'task' || f === 'rec' ? '' : sec('지난 일정', 'past', byLoc(H.past), evRow))
+          + (f === 'all' || f === 'rec' ? sec('기록', 'rec', H.recs, rcRow) : '');
+        for (const b of $$('[data-rec]', listEl)) b.onclick = () => { closeSheet(); setTimeout(() => REC.openRecord(b.dataset.rec), 200); };
         for (const c of $$('.fd-chip', chipsEl)) c.onclick = () => { view.filter = c.dataset.f; draw(); };
         for (const b of $$('[data-more]', listEl)) b.onclick = () => { view.expanded.add(b.dataset.more); draw(); };
         for (const b of $$('[data-ev]', listEl)) b.onclick = () => {
@@ -1903,12 +1917,13 @@
     const since = Date.now() - 30 * 60 * 1000;
     const list = state.trash.filter((t) => t.item && (t.at || 0) >= since);
     const ago = (at) => { const mi = Math.max(0, Math.round((Date.now() - at) / 60000)); return mi < 1 ? '방금' : `${mi}분 전`; };
-    const desc = (t) => (t.kind === 'event'
+    const nameOf = (t) => (t.kind === 'record' && RD ? RD.titleOf(t.item, RD.typeOf(state, t.item.type)) : t.item.title);
+    const desc = (t) => (t.kind === 'record' ? `기록 · ${shortDate(t.item.date)}` : t.kind === 'event'
       ? `일정 · ${shortDate(t.item.date)} ${t.item.start || '하루 종일'}`
       : `할 일${t.item.date ? ` · ${shortDate(t.item.date)}` : ''}`);
     openSheet(`<h2>최근 삭제한 것</h2>
       <p class="muted">30분 안에 지운 것을 골라서 되살릴 수 있어요.${state.trash.length > list.length ? ' 더 오래된 것은 PC 화면의 휴지통에 있어요.' : ''}</p>
-      ${list.length ? `<div class="rd-list">${list.map((t, i) => `<label class="rd"><input type="checkbox" data-i="${i}"><span class="rd-body"><b>${esc(t.item.title)}</b><small>${esc(desc(t))} · ${ago(t.at)} 지움</small></span></label>`).join('')}</div>`
+      ${list.length ? `<div class="rd-list">${list.map((t, i) => `<label class="rd"><input type="checkbox" data-i="${i}"><span class="rd-body"><b>${esc(nameOf(t))}</b><small>${esc(desc(t))} · ${ago(t.at)} 지움</small></span></label>`).join('')}</div>`
         : '<p class="ag-empty">30분 안에 지운 것이 없어요.</p>'}
       <div class="sheet-actions">
         <button class="btn ghost" data-act="last">마지막 작업 되돌리기</button><span class="sp"></span>
@@ -1921,10 +1936,10 @@
         const items = picked();
         if (!items.length) return;
         closeSheet();
-        mutate(`${items.length === 1 ? `"${items[0].item.title}"을(를)` : `${items.length}개를`} 되살렸습니다`, (s) => {
+        mutate(`${items.length === 1 ? `"${nameOf(items[0])}"을(를)` : `${items.length}개를`} 되살렸습니다`, (s) => {
           for (const t of items) {
             s.trash = s.trash.filter((x) => !(x.item && x.item.id === t.item.id && x.at === t.at));
-            const key = t.kind === 'event' ? 'events' : 'tasks';
+            const key = (S.TRASH_KEYS || {})[t.kind] || (t.kind === 'event' ? 'events' : 'tasks');
             if (!s[key].some((y) => y.id === t.item.id)) s[key].push(t.item);
           }
         });
@@ -1941,7 +1956,8 @@
     return { start: toHM(h * 60), end: toHM(Math.min(h * 60 + newDur(), 24 * 60 - 1)) };
   }
   function openAdd(date = ui.date) {
-    if (ui.tab === 'tasks') openTaskSheet({ date: null }, true);
+    if (ui.tab === 'rec') REC.write({});
+    else if (ui.tab === 'tasks') openTaskSheet({ date: null }, true);
     else openEventSheet(Object.assign({ date }, newSlot(date)), true);
   }
   const kindSeg = (kind) => `<div class="seg kind-seg">${[['event', '🗓️ 일정'], ['task', '☑️ 할 일'], ['ai', '✨ AI에게'], ['routine', '🔁 루틴']]
@@ -2246,6 +2262,7 @@ ${ask}
         </div>
       </details>
       ${isNew || focusOn('ev', ev.id) ? '' : '<button class="btn wide fc-start" data-act="focus">▶ 집중 시작</button>'}
+      ${isNew || !RD ? '' : `${RD.linked(state, 'event', ev.id, ev.date).slice(0, 3).map((r) => `<button type="button" class="btn wide" data-rec="${esc(r.id)}">기록: ${esc(RD.titleOf(r, RD.typeOf(state, r.type)))}</button>`).join('')}<button type="button" class="btn wide" data-act="record">기록 쓰기</button>`}
       <div class="sheet-actions">
         ${isNew ? '' : '<button class="btn danger" data-act="del">삭제</button>'}
         <span class="sp"></span>
@@ -2254,6 +2271,9 @@ ${ask}
       </div>`, (m) => {
       const f = (n) => $(`[name="${n}"]`, m);
       f('dday').onchange = () => { $('.dd-opts', m).hidden = !f('dday').checked; };
+      const rw = $('[data-act="record"]', m);
+      if (rw) rw.onclick = () => { closeSheet(); REC.write({ link: { kind: 'event', id: ev.id, date: ev.date, title: ev.title } }); };
+      for (const b of $$('[data-rec]', m)) b.onclick = () => { closeSheet(); REC.openRecord(b.dataset.rec); };
       for (const b of $$('[data-qday]', m)) b.onclick = () => { f('date').value = shiftYmd(todayStr(), +b.dataset.qday); refresh(); };
       for (const b of $$('[data-qdur]', m)) b.onclick = () => {
         if (mode === 'allday') setMode('time');
@@ -2371,6 +2391,7 @@ ${ask}
         <input name="newsub" placeholder="+ 세부 항목 추가 (입력 후 완료)" enterkeyhint="done"></div>
       <label>메모 <textarea name="memo" rows="3" placeholder="준비물, 링크 등">${esc(t.memo || '')}</textarea></label>
       ${isNew || t.done ? '' : '<button class="btn wide fc-start" data-act="focus">▶ 집중 시작</button>'}
+      ${isNew || !RD ? '' : '<button type="button" class="btn wide" data-act="record">기록 쓰기</button>'}
       <div class="sheet-actions">
         ${isNew ? '' : '<button class="btn danger" data-act="del">삭제</button>'}
         <span class="sp"></span>
@@ -2417,6 +2438,8 @@ ${ask}
       };
       const fcb = $('[data-act="focus"]', m);
       if (fcb) fcb.onclick = () => { closeSheet(); startFocus('task', t); };
+      const rw = $('[data-act="record"]', m);
+      if (rw) rw.onclick = () => { closeSheet(); REC.write({ link: { kind: 'task', id: t.id, date: t.date || todayStr(), title: t.title } }); };
       const del = $('[data-act="del"]', m);
       if (del) del.onclick = () => { closeSheet(); mutate(`할 일 "${t.title}" 삭제`, (s) => { s.tasks = s.tasks.filter((x) => x.id !== t.id); }); };
     });
@@ -2931,6 +2954,20 @@ ${ask}
     if (ui.tab === 'day') { setDate(shiftYmd(ui.date, dx < 0 ? 1 : -1)); render(); main.classList.remove('slide-l', 'slide-r'); void main.offsetWidth; main.classList.add(dx < 0 ? 'slide-l' : 'slide-r'); }
     else if (ui.tab === 'month') shiftMonth(dx < 0 ? 1 : -1);
   }, { passive: true });
+
+  /* ───────── 기록 (js/records.js) ───────── */
+  const REC = RD && RD.create({
+    mobile: true, state: () => state, mutate, toast, eventsOn, render,
+    open: (html, init) => openSheet(html, init),
+    close: closeSheet,
+    openItem(kind, id, date) {
+      const x = kind === 'task' ? findTask(state, id) : (date && eventsOn(date).find((e) => e.id === id)) || findEvent(state, id);
+      if (!x) { toast('지워진 일정이에요'); return; }
+      closeSheet();
+      if (kind === 'task') openTaskSheet(x); else openEventSheet(x);
+    },
+  });
+  if (!RD) { $('#m-tabs [data-tab="rec"]').hidden = true; if (ui.tab === 'rec') ui.tab = 'day'; }
 
   /* ───────── 시작 ───────── */
   setSyncStatus(syncCfg.token ? '동기화 준비' : '', syncCfg.token ? 'busy' : '');

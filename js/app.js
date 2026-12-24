@@ -6,6 +6,7 @@
   const K = window.Korean;
   const S = window.ScheduleSync;
   const ICS = window.ICS;
+  const RD = window.ScheduleRecords && S.TRASH_KEYS ? window.ScheduleRecords : null; // 기록 (옛 파일이 캐시에 남아 있으면 기록만 쉼)
   const { pad, ymd, parseYmd, addDays, toHM, toMin, formatDateKo, WD_NAMES } = P.util;
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
@@ -130,6 +131,7 @@
     if (!Array.isArray(s.props)) s.props = defaultProps();
     if (!Array.isArray(s.templates)) s.templates = [];
     s.settings = Object.assign(defaultSettings(), s.settings || {});
+    if (RD) RD.fill(s);
     s.trash = Array.isArray(s.trash) ? s.trash : [];
     s.tomb = s.tomb && typeof s.tomb === 'object' ? s.tomb : {};
     // 휴지통은 30일 지나면 비움
@@ -150,7 +152,7 @@
       const raw = localStorage.getItem(STORE_KEY);
       if (raw) return normalize(JSON.parse(raw));
     } catch (e) { /* 손상된 데이터는 무시하고 빈 상태로 시작 */ }
-    return emptyState();
+    return normalize(emptyState());
   }
 
   let state = load();
@@ -160,6 +162,7 @@
     taskFilter: 'all',
     tlScroll: null,
     quickType: null,
+    screen: 'plan', // 'plan' 일정 | 'records' 기록
     openTasks: new Set(), // 세부 항목을 펼친 할 일
     fill: null, // 빈 시간에 넣기 제안 { date, items: [{ id, start, end, why }] } — 넣기 전엔 저장 안 함
   };
@@ -192,6 +195,7 @@
     const saved = save();
     render();
     if (label && saved) toast(label, true);
+    return saved;
   }
 
   function undo() {
@@ -921,6 +925,7 @@
   }
 
   function goDate(date) {
+    ui.screen = 'plan';
     ui.selectedDate = date;
     ui.viewMonth = date.slice(0, 7);
     ui.tlScroll = null;
@@ -981,6 +986,11 @@
   /* ───────── 렌더링 ───────── */
   function render() {
     applyTheme();
+    const onRec = !!RD && ui.screen === 'records';
+    document.body.classList.toggle('on-records', onRec);
+    $('#records').hidden = !onRec;
+    for (const b of $$('#scr-seg button')) { b.classList.toggle('on', (b.dataset.scr === 'records') === onRec); b.setAttribute('aria-pressed', (b.dataset.scr === 'records') === onRec); }
+    if (onRec) { REC.render($('#records')); return; }
     const board = $('#board');
     board.innerHTML = '';
     const welcome = welcomeCard();
@@ -1574,6 +1584,7 @@
           <span class="muted-s wr-next">${first ? `내일 첫 일정: ${esc(first.start)} ${esc(first.title)}` : '내일은 아직 일정이 없어요'}</span>
           <span class="spacer"></span>
           <button type="button" class="btn" data-act="later">나중에</button>
+          ${RD ? '<button type="button" class="btn" data-act="write">마무리하고 기록 쓰기</button>' : ''}
           <button type="button" class="btn primary" data-act="finish">마무리하고 내일 보기 →</button>
         </div>
       </div>`, (m) => {
@@ -1599,7 +1610,7 @@
       paint();
       $('[data-wr-set]', m).onclick = () => { closeModal(); openSettings('notify'); };
       $('[data-act="later"]', m).onclick = closeModal;
-      $('[data-act="finish"]', m).onclick = () => {
+      const finish = (then) => {
         const text = $('[name="note"]', m).value.trim();
         const moves = Object.entries(pick).filter(([, c]) => c);
         closeModal();
@@ -1613,8 +1624,11 @@
           s.notes = (s.notes || []).filter((x) => x.date !== today);
           if (text) s.notes.push({ id: `n${today}`, date: today, text });
         });
-        goDate(tmr);
+        then();
       };
+      $('[data-act="finish"]', m).onclick = () => finish(() => goDate(tmr));
+      const wr = $('[data-act="write"]', m);
+      if (wr) wr.onclick = () => finish(() => REC.write({ date: today, type: RD.DIARY }));
     });
   }
 
@@ -2526,6 +2540,7 @@
         ${ev.location ? `<a href="https://map.naver.com/p/search/${q}" target="_blank" rel="noopener">네이버 지도</a><a href="https://map.kakao.com/?q=${q}" target="_blank" rel="noopener">카카오맵</a>` : ''}
         <a href="https://search.naver.com/search.naver?query=${q}" target="_blank" rel="noopener">네이버 검색</a>
         <button type="button" data-act="ai">AI에게 묻기</button>
+        ${RD ? `${RD.linked(state, 'event', ev.id, ev.date).slice(0, 3).map((r) => `<button type="button" data-rec="${esc(r.id)}">기록: ${esc(RD.titleOf(r, RD.typeOf(state, r.type)))}</button>`).join('')}<button type="button" data-act="record">기록 쓰기</button>` : ''}
       </div>
       <div class="peek-colors" title="색 빠르게 변경">${COLORS.map((c) => `<button type="button" data-c="${c}" class="${c === ev.color ? 'on' : ''}" style="--c:${c}" aria-label="색 선택"></button>`).join('')}</div>
       <div class="peek-foot">
@@ -2545,6 +2560,9 @@
     box.querySelector('[data-act="del"]').onclick = () => { closeFloating(); deleteEventByDrag(ev); };
     box.querySelector('[data-act="focus"]').onclick = () => { closeFloating(); startFocus('ev', ev); };
     box.querySelector('[data-act="ai"]').onclick = () => { closeFloating(); if (window.ScheduleAI) { window.ScheduleAI.open(); window.ScheduleAI.attach('event', ev.id, ev.date); } };
+    for (const b of $$('[data-rec]', box)) b.onclick = () => { closeFloating(); REC.openRecord(b.dataset.rec); };
+    const rw = $('[data-act="record"]', box);
+    if (rw) rw.onclick = () => { closeFloating(); REC.write({ link: { kind: 'event', id: ev.id, date: ev.date, title: ev.title } }); };
     for (const cb of $$('.peek-colors button', box)) {
       cb.onclick = () => {
         const c = cb.dataset.c;
@@ -3036,11 +3054,14 @@
         ${isNew ? '' : '<button type="button" class="btn danger" data-act="delete">삭제</button>'}
         ${isNew ? '' : '<button type="button" class="btn" data-act="toevent">일정으로 변경</button>'}
         ${isNew || task.done ? '' : '<button type="button" class="btn fc-start" data-act="focus">▶ 집중</button>'}
+        ${isNew || !RD ? '' : '<button type="button" class="btn" data-act="record">기록 쓰기</button>'}
         <span class="spacer"></span>
         <button type="button" class="btn" data-act="cancel">취소</button>
         <button type="button" class="btn primary" data-act="save">저장</button>
       </div>`, (m) => {
       const f = (n) => $(`[name="${n}"]`, m);
+      const rw = $('[data-act="record"]', m);
+      if (rw) rw.onclick = () => { closeModal(); REC.write({ link: { kind: 'task', id: task.id, date: task.date || todayStr(), title: task.title } }); };
       bindPropFields(m);
       const readRepeat = () => {
         const k = f('repeat').value;
@@ -3143,19 +3164,20 @@
   }
 
   /* 휴지통 */
+  const trashName = (t) => (t.kind === 'record' && RD ? RD.titleOf(t.item, RD.typeOf(state, t.item.type)) : t.item.title);
   function openTrash() {
     const draw = (m) => {
       const list = state.trash;
       m.innerHTML = `
         <h3>휴지통</h3>
-        <p class="muted-s" style="margin-top:-6px">지운 일정과 할 일은 30일 동안 여기에 남습니다.</p>
+        <p class="muted-s" style="margin-top:-6px">지운 것은 30일 동안 여기에 남습니다.</p>
         <div class="trash-list">
           ${list.map((t, i) => {
             const x = t.item;
             const when = new Date(t.at);
             return `<div class="trash-row" data-i="${i}">
-              <span class="tk ${t.kind}">${t.kind === 'event' ? '일정' : '할 일'}</span>
-              <span class="tn">${esc(x.title)}<span class="muted-s"> · ${x.date ? esc(formatDateKo(x.date)) : '날짜 없음'}</span></span>
+              <span class="tk ${t.kind}">${{ event: '일정', record: '기록' }[t.kind] || '할 일'}</span>
+              <span class="tn">${esc(trashName(t))}<span class="muted-s"> · ${x.date ? esc(formatDateKo(x.date)) : '날짜 없음'}</span></span>
               <span class="muted-s tw">${when.getMonth() + 1}/${when.getDate()} ${pad(when.getHours())}:${pad(when.getMinutes())} 삭제</span>
               <button class="btn sm" data-act="restore">복구</button>
               <button class="btn sm ghost danger" data-act="purge" title="완전히 지우기">완전 삭제</button>
@@ -3170,9 +3192,9 @@
         const i = +row.dataset.i;
         $('[data-act="restore"]', row).onclick = () => {
           const t = state.trash[i];
-          mutate(`"${t.item.title}"을(를) 복구했습니다`, (s) => {
+          mutate(`"${trashName(t)}"을(를) 복구했습니다`, (s) => {
             s.trash.splice(i, 1);
-            const key = t.kind === 'event' ? 'events' : 'tasks';
+            const key = (S.TRASH_KEYS || {})[t.kind] || (t.kind === 'event' ? 'events' : 'tasks');
             if (!s[key].some((y) => y.id === t.item.id)) s[key].push(t.item);
           });
           draw(m);
@@ -3369,6 +3391,7 @@
       { label: '설정: AI', run: () => openSettings('ai') },
       { label: '새 일정 만들기', run: () => openEventModal({}, true) },
       { label: '새 할 일 만들기', run: () => openTaskModal({}, true) },
+      ...(RD ? [{ label: '기록 쓰기 (일지)', run: () => REC.write({}) }, { label: '기록 화면 열기', run: () => showScreen('records') }] : []),
       { label: '화면 배치 변경', run: openLayoutModal },
       { label: '설정: 내 분류 (태그·중요도) 만들기', run: () => openSettings('props') },
       { label: '하루 마무리 열기 (남은 할 일 정리 · 오늘 한 줄)', run: () => openWrap() },
@@ -3426,7 +3449,8 @@
     const locCount = {};
     for (const x of evs) if (x.e.location) locCount[x.e.location] = (locCount[x.e.location] || 0) + 1;
     const locs = Object.entries(locCount).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([l]) => l);
-    return { up, past, tasks, locs, total: evs.length + tasks.length };
+    const recs = RD ? RD.search(state, query) : [];
+    return { up, past, tasks, recs, locs, total: evs.length + tasks.length + recs.length };
   }
 
   function paletteItems(q, view = {}) {
@@ -3486,8 +3510,8 @@
     };
     const evMk = ({ e, ds }) => evItem(e, ds);
     const byLoc = (xs) => (loc ? xs.filter((x) => x.e.location === loc) : xs);
-    const evUp = f === 'task' ? [] : cap('up', byLoc(H.up), evMk);
-    const evPast = f === 'task' ? [] : cap('past', byLoc(H.past), evMk);
+    const evUp = f === 'task' || f === 'rec' ? [] : cap('up', byLoc(H.up), evMk);
+    const evPast = f === 'task' || f === 'rec' ? [] : cap('past', byLoc(H.past), evMk);
     const taskHits = f === 'all' || f === 'task' ? cap('task', H.tasks, (t) => ({
       label: t.title, color: t.done ? '#adb5bd' : '#2f9e44',
       hint: `할 일${t.date ? ` · ${formatDateKo(t.date)}` : ''}${t.done ? ' · 완료' : ''}`,
@@ -3495,14 +3519,18 @@
       sub: t.done ? '끝냄' : '할 일',
       run: () => openTaskModal(findTask(state, t.id)),
     })) : [];
+    const recHits = f === 'all' || f === 'rec' ? cap('rec', H.recs, (r) => {
+      const t = RD.typeOf(state, r.type);
+      return { label: RD.titleOf(r, t), color: RD.safeColor(t.color), date: { d: mdW(r.date), rel: relDay(r.date) }, sub: `기록 · ${t.name}`, run: () => REC.openRecord(r.id) };
+    }) : [];
     const cmdHits = f === 'all' ? commands().filter((c) => c.label.toLowerCase().includes(lower)) : [];
 
     // 날짜·시간이 있으면 "만들기"가 먼저, 아니면 검색 결과가 먼저
     if (r.hasDate || r.hasTime) {
       groups.push(['만들기', create], ['이동', move]);
-      groups.push(['다가오는 일정', evUp], ['할 일', taskHits], ['지난 일정', evPast], ['명령', cmdHits]);
+      groups.push(['다가오는 일정', evUp], ['할 일', taskHits], ['지난 일정', evPast], ['기록', recHits], ['명령', cmdHits]);
     } else {
-      groups.push(['다가오는 일정', evUp], ['할 일', taskHits], ['지난 일정', evPast], ['명령', cmdHits], ['만들기', f === 'all' ? create : []]);
+      groups.push(['다가오는 일정', evUp], ['할 일', taskHits], ['지난 일정', evPast], ['기록', recHits], ['명령', cmdHits], ['만들기', f === 'all' ? create : []]);
     }
 
     groups.push(['AI', [{ label: `AI에게 묻기: ${query}`, color: '#7048e8', run: () => window.ScheduleAI.open(query, true) }]]);
@@ -3534,8 +3562,8 @@
       // 거르기 칩: 찾은 게 있을 때만
       if (H && H.total) {
         const evN = H.up.length + H.past.length;
-        const chips = [['all', `전체 ${H.total}`], ['ev', `일정 ${evN}`], ['task', `할 일 ${H.tasks.length}`], ...H.locs.map((l) => [`loc:${l}`, `장소: ${l}`])]
-          .filter(([k]) => k === 'all' || (k === 'ev' ? evN : k === 'task' ? H.tasks.length : true));
+        const chips = [['all', `전체 ${H.total}`], ['ev', `일정 ${evN}`], ['task', `할 일 ${H.tasks.length}`], ['rec', `기록 ${H.recs.length}`], ...H.locs.map((l) => [`loc:${l}`, `장소: ${l}`])]
+          .filter(([k]) => k === 'all' || (k === 'ev' ? evN : k === 'task' ? H.tasks.length : k === 'rec' ? H.recs.length : true));
         if (!chips.some(([k]) => k === view.filter)) view.filter = 'all';
         chipKeys = chips.map(([k]) => k);
         chipsEl.innerHTML = chips.map(([k, l]) => `<button type="button" class="pal-chip ${view.filter === k ? 'on' : ''}" data-f="${esc(k)}">${esc(l)}</button>`).join('') + '<span class="pal-tabhint">Tab 다음 묶음</span>';
@@ -3548,12 +3576,12 @@
         if (it.more) return `<div class="pal-item more ${i === active ? 'on' : ''}" data-i="${i}"><span class="lbl">${esc(it.label)}</span></div>`;
         if (it.date) return `<div class="pal-item dated ${i === active ? 'on' : ''}" data-i="${i}">
           <span class="pal-date"><b>${esc(it.date.d)}</b>${it.date.rel ? `<small>${esc(it.date.rel)}</small>` : ''}</span>
-          <span class="bar" style="${it.color ? `--c:${it.color}` : ''}"></span>
+          <span class="bar" style="${it.color ? `--c:${esc(it.color)}` : ''}"></span>
           <span class="lbl"><b>${esc(it.label)}</b> <small>${esc(it.sub || '')}</small></span>
           ${i === active ? '<span class="pal-enter">↵ 열기</span>' : ''}
         </div>`;
         return `<div class="pal-item ${i === active ? 'on' : ''}" data-i="${i}">
-          <span class="dot" style="${it.color ? `--c:${it.color}` : ''}"></span>
+          <span class="dot" style="${it.color ? `--c:${esc(it.color)}` : ''}"></span>
           <span class="lbl">${esc(it.label)}</span>${it.hint ? `<span class="hint">${esc(it.hint)}</span>` : ''}
         </div>`;
       }).join('')).join('') || '<div class="pal-empty">결과가 없습니다</div>';
@@ -3912,7 +3940,7 @@ ${ask}
     } catch (e) { toast(`불러올 수 없습니다: ${e.message}`); return; }
     openModal(`
       <h3>백업 불러오기</h3>
-      <p>${esc(file.name)}: 일정 ${data.events.length}개, 할 일 ${data.tasks.length}개${data.savedAt ? ` (${esc(data.savedAt.slice(0, 10))} 저장)` : ''}</p>
+      <p>${esc(file.name)}: 일정 ${data.events.length}개, 할 일 ${data.tasks.length}개${(data.records || []).length ? `, 기록 ${data.records.length}개` : ''}${data.savedAt ? ` (${esc(data.savedAt.slice(0, 10))} 저장)` : ''}</p>
       <div class="scope-list">
         <button class="btn primary" data-mode="merge">합치기: 지금 일정은 두고 백업에만 있는 것을 더함</button>
         <button class="btn" data-mode="replace">변경: 지금 일정을 모두 백업 내용으로 교체</button>
@@ -3924,7 +3952,11 @@ ${ask}
         const replace = b.dataset.mode === 'replace';
         mutate(replace ? '백업 내용으로 바꿨습니다' : '백업을 합쳤습니다', (s) => {
           const next = replace ? normalize(JSON.parse(JSON.stringify(data))) : normalize(S.merge(JSON.parse(JSON.stringify(s)), data));
+          const lines = s.notes; // 지금의 오늘 한 줄 (기록 화면에 일지로 보임)
           for (const k of ['events', 'tasks', 'notes', 'props', 'templates', 'settings']) s[k] = next[k];
+          // 기록이 생기기 전의 백업 파일이면 지금 기록을 그대로 둠
+          if (RD) for (const k of ['records', 'recordTypes']) if (!replace || Array.isArray(data[k])) s[k] = next[k];
+          if (RD && replace && !Array.isArray(data.records)) s.notes = [...lines, ...s.notes.filter((n) => !lines.some((x) => x.date === n.date))];
           if (!replace) s.trash = next.trash;
         });
       };
@@ -4111,6 +4143,7 @@ ${ask}
       if (!$('#modal-root').hidden || !$('#palette-root').hidden) return;
       if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); undo(); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (ui.screen === 'records' && !['?', 'a'].includes(k)) return;
       if (e.key === '/') { e.preventDefault(); $('#quick').focus(); }
       else if (k === 't') goDate(todayStr());
       else if (e.key === 'ArrowLeft') goDate(ymd(addDays(parseYmd(ui.selectedDate), -1)));
@@ -4121,6 +4154,19 @@ ${ask}
   }
 
   /* ───────── 시작 ───────── */
+  const REC = RD && RD.create({
+    mobile: false, state: () => state, mutate, toast, eventsOn, render,
+    open: (html, init, cls) => openModal(html, (m) => { m.classList.add(cls); init(m); }),
+    close: closeModal,
+    openItem(kind, id, date) {
+      const x = kind === 'task' ? findTask(state, id) : (date && eventsOn(date).find((e) => e.id === id)) || findEvent(state, id);
+      if (!x) { toast('지워진 일정입니다'); return; }
+      closeModal();
+      if (kind === 'task') openTaskModal(x); else openEventModal(x);
+    },
+  });
+  function showScreen(k) { closeFloating(); ui.screen = k; render(); }
+  if (RD) for (const b of $$('#scr-seg button')) b.onclick = () => showScreen(b.dataset.scr); else $('#scr-seg').hidden = true;
   $('#btn-palette').onclick = openPalette;
   $('#btn-layout').onclick = openLayoutModal;
   $('#btn-settings').onclick = () => openSettings();

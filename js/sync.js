@@ -13,7 +13,9 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const ITEM_KEYS = ['events', 'tasks', 'notes']; // notes: 하루 마무리 "오늘 한 줄" { id: 'n' + 날짜, date, text }
+  // notes: 하루 마무리 "오늘 한 줄" { id: 'n' + 날짜, date, text }, records: 기록, recordTypes: 기록 양식 (js/records.js)
+  const ITEM_KEYS = ['events', 'tasks', 'notes', 'records', 'recordTypes'];
+  const TRASH_KEYS = { event: 'events', task: 'tasks', record: 'records' }; // 휴지통에 들어가는 종류 → 데이터 이름
   const META_KEYS = ['props', 'templates', 'settings'];
   const TOMB_DAYS = 120;
   const TRASH_MAX = 300;
@@ -44,9 +46,9 @@
   /** 지운 항목 목록 (휴지통에 넣을 것): before에는 있고 after에는 없는 것 */
   function removedItems(before, after) {
     const out = [];
-    for (const key of ['events', 'tasks']) { // 휴지통은 일정·할 일만
+    for (const [kind, key] of Object.entries(TRASH_KEYS)) {
       const cur = new Set((after[key] || []).map((x) => x.id));
-      for (const x of before[key] || []) if (!cur.has(x.id)) out.push({ kind: key === 'events' ? 'event' : 'task', item: x });
+      for (const x of before[key] || []) if (!cur.has(x.id)) out.push({ kind, item: x });
     }
     return out;
   }
@@ -79,7 +81,7 @@
     out.trash = [...(a.trash || []), ...(b.trash || [])]
       .filter((t) => { const k = `${t.item && t.item.id}|${t.at}`; if (seen.has(k)) return false; seen.add(k); return true; })
       // 다시 살아난 항목은 휴지통에서 뺌
-      .filter((t) => !out[t.kind === 'event' ? 'events' : 'tasks'].some((x) => x.id === t.item.id))
+      .filter((t) => !(out[TRASH_KEYS[t.kind]] || []).some((x) => x.id === t.item.id))
       .sort((x, y) => y.at - x.at)
       .slice(0, TRASH_MAX);
     return out;
@@ -91,12 +93,14 @@
       app: 'schedule', version: 1, savedAt: new Date().toISOString(),
       events: s.events, tasks: s.tasks, notes: s.notes || [], tomb: s.tomb || {}, metaU: s.metaU || 0,
       props: s.props, templates: s.templates, settings: s.settings, trash: s.trash || [],
+      records: s.records || [], recordTypes: s.recordTypes || [],
     };
   }
 
   /** 담긴 내용이 같은지 (저장 시각 제외) */
   function sameData(a, b) {
-    const pick = (s) => { const p = payload(s); delete p.savedAt; return JSON.stringify(p); };
+    const byId = (list) => list.slice().sort((x, y) => (x.id < y.id ? -1 : 1)); // 기록은 순서가 뜻이 없어 순서만 다르면 같은 것
+    const pick = (s) => { const p = payload(s); delete p.savedAt; p.records = byId(p.records); p.recordTypes = byId(p.recordTypes); return JSON.stringify(p); };
     return pick(a) === pick(b);
   }
 
@@ -406,5 +410,5 @@
     };
   }
 
-  return { stamp, removedItems, merge, payload, sameData, undoLog, GitHubStore, SyncError, toB64, fromB64 };
+  return { TRASH_KEYS, stamp, removedItems, merge, payload, sameData, undoLog, GitHubStore, SyncError, toB64, fromB64 };
 });
