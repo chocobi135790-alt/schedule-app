@@ -164,54 +164,43 @@
     fill: null, // 빈 시간에 넣기 제안 { date, items: [{ id, start, end, why }] } — 넣기 전엔 저장 안 함
   };
 
-  /* 되돌리기 기록은 새로고침해도 남도록 저장 (최근 40개, 약 2MB까지) */
-  const UNDO_KEY = 'schedule.undo';
-  const undoStack = (() => {
-    try { const a = JSON.parse(localStorage.getItem(UNDO_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; }
-  })();
-  function saveUndo() {
-    while (undoStack.length > 40) undoStack.shift();
-    let total = undoStack.reduce((n, x) => n + x.length, 0);
-    while (total > 2e6 && undoStack.length > 1) total -= undoStack.shift().length;
-    try { localStorage.setItem(UNDO_KEY, JSON.stringify(undoStack)); } catch (e) { undoStack.splice(0, undoStack.length - 5); }
-  }
+  /* 되돌리기 기록: 바뀐 부분만, 새로고침해도 남음 (js/sync.js undoLog) */
+  const undoLog = S.undoLog ? S.undoLog(localStorage, state, normalize) : null; // 옛 sync.js가 캐시에 남아 있으면 되돌리기만 쉼
 
+  // 일정을 먼저, 되돌리기 기록은 그다음. 저장하지 못하면 false
+  function persist() {
+    if (undoLog) return undoLog.save(state);
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); return true; } catch (e) { return false; }
+  }
   function save() {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { toast('저장 공간이 부족합니다. 백업을 내보낸 뒤 휴지통을 비워 주세요'); }
+    const saved = persist();
+    if (!saved) toast('저장 공간이 부족합니다. 백업을 내보낸 뒤 휴지통을 비워 주세요');
     syncSoon();
+    return saved;
   }
 
   // opts.noTrash: 일정↔할 일 바꾸기처럼 지운 게 아니면 휴지통에 넣지 않음
   function mutate(label, fn, opts = {}) {
-    const beforeStr = JSON.stringify(state);
-    const before = JSON.parse(beforeStr);
-    undoStack.push(beforeStr);
+    const before = JSON.parse(JSON.stringify(state));
     fn(state);
     const now = Date.now();
     // 지운 일정·할 일은 휴지통으로
     const removed = opts.noTrash ? [] : S.removedItems(before, state);
     if (removed.length) state.trash = [...removed.map((r) => Object.assign(r, { at: now })), ...state.trash].slice(0, 300);
     S.stamp(before, state, now);
-    saveUndo();
-    save();
+    if (undoLog) undoLog.add(before, state);
+    const saved = save();
     render();
-    if (label) toast(label, true);
+    if (label && saved) toast(label, true);
   }
 
   function undo() {
-    const prev = undoStack.pop();
-    if (!prev) { toast('되돌릴 작업이 없습니다'); return; }
-    const cur = state;
-    const restored = normalize(JSON.parse(prev));
-    // 되돌린 결과도 "새 변경"으로 기록해야 다른 기기에 전달됨
-    restored.tomb = Object.assign({}, cur.tomb, restored.tomb);
-    restored.layout = restored.layout || cur.layout;
-    S.stamp(cur, restored, Date.now());
-    state = restored;
-    saveUndo();
-    save();
+    const r = undoLog && undoLog.undo(state);
+    if (!r) { toast('되돌릴 작업이 없습니다'); return; }
+    state = normalize(state);
+    const saved = save();
     render();
-    toast('되돌렸습니다');
+    if (saved) toast(!r.done ? '다른 기기에서 고쳐서 그대로 뒀어요' : r.skipped ? `되돌렸습니다. 다른 기기에서 고친 ${r.skipped}개는 그대로 뒀어요` : '되돌렸습니다');
   }
 
   const findEvent = (s, id) => s.events.find((e) => e.id === id);
@@ -4004,11 +3993,9 @@ ${ask}
           const merged = normalize(S.merge(state, remote.data));
           merged.layout = state.layout;
           if (!S.sameData(merged, state)) {
-            // 다른 기기의 변경을 받음. 되돌리기 기록은 서로 섞이지 않게 비움
+            // 다른 기기의 변경을 받음. 되돌리기는 다른 기기가 고친 항목을 건너뜀
             state = merged;
-            try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* 저장 공간 부족 */ }
-            undoStack.length = 0;
-            saveUndo();
+            persist();
             render();
           }
         }

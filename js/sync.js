@@ -2,6 +2,7 @@
  * 동기화·백업 도우미
  * - stamp: 바뀐 일정·할 일에 수정 시각(u)을 붙이고, 지운 것은 tomb에 기록
  * - merge: 두 기기의 데이터를 항목 단위로 합침 (더 최근에 고친 쪽이 이김, 지운 기록 존중)
+ * - undoLog: 되돌리기 기록 (바뀐 부분만). 새 종류의 데이터는 ITEM_KEYS에 넣으면 함께 됨
  * - GitHubStore: 비공개 GitHub 저장소의 파일 하나에 데이터를 저장 (브라우저에서 바로 호출)
  * 브라우저에서는 window.ScheduleSync, Node에서는 require()
  */
@@ -97,6 +98,213 @@
   function sameData(a, b) {
     const pick = (s) => { const p = payload(s); delete p.savedAt; return JSON.stringify(p); };
     return pick(a) === pick(b);
+  }
+
+  /* ───────── 되돌리기: 바뀐 부분만 기록 ───────── */
+  const DATA_KEY = 'schedule.v1';
+  const OLD_UNDO_KEY = 'schedule.undo'; // 0.56v까지: 앱 데이터 전체를 여러 장 저장
+  const UNDO_KEY = 'schedule.undo2';
+  const UNDO_MAX = 40;
+  const UNDO_CHARS = 1e6;
+  const clone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
+  const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+  const trashKey = (t) => `${t.kind}|${t.item && t.item.id}|${t.at}`;
+
+  /**
+   * before → after 한 번의 변경을 되돌릴 기록 (stamp 뒤에 부름)
+   * items[종류]: { id, b: 전 모습(없었으면 null), n: 원래 순서, p: 전 시각, a: 바꾼 시각, gone: 지웠으면 1 }
+   * meta: 분류·루틴·설정의 전 모습, layout: 화면 배치의 전 모습, order: 순서를 바꿨을 때만 전 순서
+   * cut/add: 휴지통에서 빠진 것 / 새로 들어간 것
+   * one: 추가·고침·삭제가 섞였거나 여러 개를 함께 고친 한 묶음 (예: 반복 일정에서 이것만 고치기, 백업 불러오기) → 전부 되돌리거나 전부 그대로 둠
+   *      한쪽만 되돌리면 같은 일정이 겹치거나 사라질 수 있음
+   */
+  function undoRecord(before, after) {
+    const rec = { items: {} };
+    const bt = before.tomb || {}, at = after.tomb || {};
+    let added = 0, edited = 0, gone = 0, split = false;
+    for (const key of ITEM_KEYS) {
+      const prev = before[key] || [], cur = after[key] || [];
+      const curMap = new Map(cur.map((x) => [x.id, x])), prevIds = new Set(prev.map((x) => x.id));
+      const list = [];
+      prev.forEach((x, n) => {
+        const c = curMap.get(x.id);
+        if (!c) { gone = 1; list.push({ id: x.id, b: clone(x), n, p: x.u || 0, a: at[x.id] || 0, gone: 1 }); }
+        else if (withoutU(x) !== withoutU(c)) { edited++; list.push({ id: x.id, b: clone(x), n, p: x.u || 0, a: c.u || 0 }); }
+      });
+      for (const x of cur) {
+        if (prevIds.has(x.id)) continue;
+        added = 1;
+        if (x.exdates && x.exdates.length) split = true; // 따로 뺀 날이 있는 반복 일정: 뺀 날의 일정과 짝
+        list.push({ id: x.id, b: null, p: bt[x.id] || 0, a: x.u || 0 });
+      }
+      if (list.length) rec.items[key] = list;
+      const kept = prev.filter((x) => curMap.has(x.id)).map((x) => x.id);
+      if (!same(kept, cur.filter((x) => prevIds.has(x.id)).map((x) => x.id))) (rec.order = rec.order || {})[key] = prev.map((x) => x.id);
+    }
+    if (added + gone + Math.min(edited, 2) > 1 || split) rec.one = 1;
+    const v = {};
+    for (const k of META_KEYS) if (!same(before[k], after[k])) v[k] = before[k] === undefined ? null : clone(before[k]);
+    if (Object.keys(v).length) rec.meta = { v, p: before.metaU || 0, a: after.metaU || 0 };
+    if (!same(before.layout, after.layout)) rec.layout = before.layout === undefined ? null : clone(before.layout);
+    const t0 = before.trash || [], t1 = after.trash || [];
+    const k0 = new Set(t0.map(trashKey)), k1 = new Set(t1.map(trashKey));
+    const cut = [];
+    t0.forEach((t, n) => { if (!k1.has(trashKey(t))) cut.push([n, clone(t)]); });
+    const add = t1.filter((t) => !k0.has(trashKey(t))).map(trashKey);
+    if (cut.length) rec.cut = cut;
+    if (add.length) rec.add = add;
+    return rec;
+  }
+
+  /**
+   * 마지막 기록 하나를 되돌림 (state와 list를 직접 고침). 기록이 없으면 null
+   * 바꾼 뒤로 누가 또 고친 항목은 건드리지 않고 skipped로 셈. done: 하나라도 되돌렸으면 true
+   */
+  function undoLast(state, list, now) {
+    const rec = list.pop();
+    if (!rec) return null;
+    state.tomb = state.tomb || {};
+    const all = [];
+    for (const key of ITEM_KEYS) for (const r of rec.items[key] || []) all.push([key, r]);
+    let n = now; // 되돌린 것이 바꾼 것보다 나중이어야 다른 기기에도 전달됨
+    for (const [, r] of all) n = Math.max(n, r.a + 1);
+    if (rec.meta) n = Math.max(n, rec.meta.a + 1);
+
+    const untouched = ([key, r]) => {
+      const x = (state[key] || []).find((y) => y.id === r.id);
+      if (!r.gone) return !!x && (x.u || 0) === r.a;
+      return !x && (state.tomb[r.id] || 0) === r.a; // 지운 기록이 오래되어 정리됐으면 그 뒤를 알 수 없어 그대로 둠
+    };
+    const ok = all.filter(untouched);
+    let skipped = all.length - ok.length;
+    if (rec.one && skipped) return { done: false, skipped: all.length };
+
+    // 같은 항목을 다룬 바로 앞 기록이 이어지는 것이면 새 시각으로 맞춤 (사이에 다른 기기가 고쳤으면 시각이 달라 그대로 둠)
+    const relink = (find, p) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const e = find(list[i]);
+        if (e) { if (e.a === p) e.a = n; return; }
+      }
+    };
+    for (const key of ITEM_KEYS) {
+      const mine = ok.filter(([k]) => k === key).map(([, r]) => r);
+      if (mine.length) {
+        const edit = new Map(mine.filter((r) => r.b && !r.gone).map((r) => [r.id, r]));
+        const drop = new Set(mine.filter((r) => !r.b).map((r) => r.id));
+        const arr = (state[key] || []).filter((x) => !drop.has(x.id)).map((x) => (edit.has(x.id) ? Object.assign(clone(edit.get(x.id).b), { u: n }) : x));
+        for (const r of mine.filter((y) => y.gone).sort((x, y) => x.n - y.n)) arr.splice(Math.min(r.n, arr.length), 0, Object.assign(clone(r.b), { u: n }));
+        state[key] = arr;
+        for (const r of mine) relink((rec2) => (rec2.items[key] || []).find((e) => e.id === r.id), r.p);
+      }
+      if (rec.order && rec.order[key]) {
+        const pos = new Map(rec.order[key].map((id, i) => [id, i]));
+        const where = (x) => (pos.has(x.id) ? pos.get(x.id) : Infinity);
+        state[key] = state[key].map((x, i) => [x, i]).sort((x, y) => (where(x[0]) === where(y[0]) ? x[1] - y[1] : where(x[0]) - where(y[0]))).map(([x]) => x);
+      }
+    }
+    const alive = new Set();
+    for (const key of ITEM_KEYS) for (const x of state[key] || []) alive.add(x.id);
+    for (const [, r] of ok) { if (alive.has(r.id)) delete state.tomb[r.id]; else state.tomb[r.id] = n; }
+
+    let metaDone = false;
+    if (rec.meta) {
+      if ((state.metaU || 0) === rec.meta.a) {
+        for (const [k, v] of Object.entries(rec.meta.v)) { if (v === null) delete state[k]; else state[k] = v; }
+        state.metaU = n;
+        metaDone = true;
+        relink((r) => r.meta, rec.meta.p);
+      } else skipped++;
+    }
+    if (rec.layout) state.layout = rec.layout;
+
+    // 이 변경으로 휴지통에 들어간 것은 빼고 (지운 채로 남는 것만 둠), 휴지통에서 빠졌던 것은 제자리에
+    const add = new Set(rec.add || []);
+    const stay = new Set(all.filter(([, r]) => r.gone && !alive.has(r.id)).map(([, r]) => r.id));
+    const trash = (state.trash || []).filter((t) => !add.has(trashKey(t)) || stay.has(t.item.id));
+    const have = new Set(trash.map(trashKey));
+    for (const [i, t] of rec.cut || []) if (!alive.has(t.item && t.item.id) && !have.has(trashKey(t))) trash.splice(Math.min(i, trash.length), 0, t);
+    state.trash = trash.slice(0, TRASH_MAX);
+    return { done: ok.length > 0 || metaDone || !skipped, skipped };
+  }
+
+  /** 0.56v까지의 기록(전체 모습 여러 장)을 새 기록으로. 확인되지 않는 것부터 그 앞은 버림 */
+  function undoFromOld(text, state, fix) {
+    let snaps;
+    try { snaps = JSON.parse(text); } catch (e) { return []; }
+    if (!Array.isArray(snaps)) return [];
+    const recs = [], olds = [];
+    let next = state;
+    for (let i = snaps.length - 1; i >= 0 && recs.length < UNDO_MAX; i--) {
+      let old, rec;
+      try { old = fix(JSON.parse(snaps[i])); rec = undoRecord(old, next); } catch (e) { break; }
+      // 한 번에 바꾼 것은 시각이 모두 같음. 섞여 있으면 다른 기기의 변경이 낀 것
+      const times = new Set();
+      for (const key of ITEM_KEYS) for (const r of rec.items[key] || []) times.add(r.a);
+      if (rec.meta) times.add(rec.meta.a);
+      if (times.size > 1) break;
+      recs.unshift(rec); olds.unshift(old);
+      next = old;
+    }
+    // 정말 옛 모습으로 돌아가는지 끝까지 되돌려 봄
+    const look = (s) => JSON.stringify([ITEM_KEYS.map((k) => (s[k] || []).map(withoutU)), META_KEYS.map((k) => s[k]), s.layout, (s.trash || []).map(trashKey)]);
+    const trial = clone(state), list = clone(recs);
+    for (let i = recs.length - 1; i >= 0; i--) {
+      const r = undoLast(trial, list, Date.now());
+      if (r.skipped || look(fix(trial)) !== look(olds[i])) return recs.slice(i + 1);
+    }
+    return recs;
+  }
+
+  /**
+   * 되돌리기 기록 (이 기기에만 저장, 동기화 안 함)
+   * storage: localStorage, state: 지금 데이터(옛 기록을 옮길 때 비교), fix: 데이터 기본값 채우기
+   */
+  function undoLog(storage, state, fix = (s) => s) {
+    let list = [];
+
+    // 저장 공간이 부족하면 최근 것부터 들어가는 만큼만. 하나도 안 되면 저장된 기록을 지움 (옛 기록이 남으면 안 됨)
+    // 모두 저장했으면 true
+    function write() {
+      const parts = list.map((r) => JSON.stringify(r));
+      let total = parts.reduce((n, x) => n + x.length + 1, 0);
+      while (parts.length > UNDO_MAX || (total > UNDO_CHARS && parts.length > 1)) { total -= parts.shift().length + 1; list.shift(); }
+      for (let from = 0; from < parts.length; from += Math.ceil((parts.length - from) / 2)) {
+        try { storage.setItem(UNDO_KEY, `{"v":2,"list":[${parts.slice(from).join(',')}]}`); return from === 0; } catch (e) { /* 줄여서 다시 */ }
+      }
+      storage.removeItem(UNDO_KEY);
+      return !parts.length;
+    }
+    // 동기화를 켜 두었으면 옛 기록에 다른 기기의 변경이 섞였는지 확실히 가릴 수 없음
+    const synced = () => { try { return !!JSON.parse(storage.getItem('schedule.sync') || '{}').token; } catch (e) { return false; } };
+
+    const old = storage.getItem(OLD_UNDO_KEY);
+    if (old !== null) { // 예전 앱이 남긴 기록. 새 기록이 있어도 그 사이 예전 앱을 쓴 것이라 버림
+      try { list = synced() ? [] : undoFromOld(old, state, fix); } catch (e) { list = []; }
+      const saved = write();
+      storage.removeItem(OLD_UNDO_KEY);
+      if (!saved) write(); // 옛 기록이 비운 자리에 모두 다시
+    } else {
+      try {
+        const d = JSON.parse(storage.getItem(UNDO_KEY) || 'null');
+        if (d && d.v === 2 && Array.isArray(d.list) && d.list.every((r) => r && r.items)) list = d.list;
+      } catch (e) { /* 깨진 기록은 버림 */ }
+    }
+
+    return {
+      size: () => list.length,
+      add(before, after) { list.push(undoRecord(before, after)); },
+      undo: (s, now = Date.now()) => undoLast(s, list, now),
+      /** 일정을 먼저 저장하고 되돌리기 기록을 저장. 일정을 저장하지 못했으면 false */
+      save(s) {
+        const text = JSON.stringify(s);
+        try { storage.setItem(DATA_KEY, text); } catch (e) {
+          storage.removeItem(UNDO_KEY); // 기록보다 일정이 먼저
+          try { storage.setItem(DATA_KEY, text); } catch (e2) { return false; }
+        }
+        write();
+        return true;
+      },
+    };
   }
 
   /* ───────── GitHub 저장소에 저장 ───────── */
@@ -198,5 +406,5 @@
     };
   }
 
-  return { stamp, removedItems, merge, payload, sameData, GitHubStore, SyncError, toB64, fromB64 };
+  return { stamp, removedItems, merge, payload, sameData, undoLog, GitHubStore, SyncError, toB64, fromB64 };
 });

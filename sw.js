@@ -1,5 +1,5 @@
 /* 앱처럼 설치했을 때 인터넷이 없어도 열리도록 화면 파일을 저장해 둠 */
-const CACHE = 'schedule-v0.57-6e3bcf9';
+const CACHE = 'schedule-v0.58-ad646dc';
 const FILES = [
   './', './index.html', './mobile.html', './css/style.css', './css/mobile.css', './manifest.webmanifest',
   './js/korean.js', './js/parser.js', './js/sync.js', './js/ics.js', './js/app.js', './js/ai.js', './js/mobile.js',
