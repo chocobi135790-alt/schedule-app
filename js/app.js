@@ -125,6 +125,7 @@
   }
 
   function normalize(s) {
+    if (S.clean) S.clean(s); // 색·아이디 등에 숨은 코드 거르기 (백업 파일·동기화 모두 여기를 지남)
     s.events = Array.isArray(s.events) ? s.events : [];
     s.tasks = Array.isArray(s.tasks) ? s.tasks : [];
     s.notes = Array.isArray(s.notes) ? s.notes : [];
@@ -3940,7 +3941,7 @@ ${KIT().FORMAT(state)}
     } catch (e) { toast(`불러올 수 없습니다: ${e.message}`); return; }
     openModal(`
       <h3>백업 불러오기</h3>
-      <p>${esc(file.name)}: 일정 ${data.events.length}개, 할 일 ${data.tasks.length}개${(data.records || []).length ? `, 기록 ${data.records.length}개` : ''}${data.savedAt ? ` (${esc(data.savedAt.slice(0, 10))} 저장)` : ''}</p>
+      <p>${esc(file.name)}: 일정 ${data.events.length}개, 할 일 ${data.tasks.length}개${Array.isArray(data.records) && data.records.length ? `, 기록 ${data.records.length}개` : ''}${data.savedAt ? ` (${esc(String(data.savedAt).slice(0, 10))} 저장)` : ''}</p>
       <div class="scope-list">
         <button class="btn primary" data-mode="merge">합치기: 지금 일정은 두고 백업에만 있는 것을 더함</button>
         <button class="btn" data-mode="replace">변경: 지금 일정을 모두 백업 내용으로 교체</button>

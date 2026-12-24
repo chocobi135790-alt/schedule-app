@@ -2,6 +2,7 @@
  * 동기화·백업 도우미
  * - stamp: 바뀐 일정·할 일에 수정 시각(u)을 붙이고, 지운 것은 tomb에 기록
  * - merge: 두 기기의 데이터를 항목 단위로 합침 (더 최근에 고친 쪽이 이김, 지운 기록 존중)
+ * - clean: 읽은 데이터에서 화면에 코드로 끼어들 수 있는 값을 걸러 냄 (고친 백업 파일 대비). 글은 그대로 둠
  * - undoLog: 되돌리기 기록 (바뀐 부분만). 새 종류의 데이터는 ITEM_KEYS에 넣으면 함께 됨
  * - GitHubStore: 비공개 GitHub 저장소의 파일 하나에 데이터를 저장 (브라우저에서 바로 호출)
  * 브라우저에서는 window.ScheduleSync, Node에서는 require()
@@ -22,6 +23,50 @@
 
   const withoutU = (x) => JSON.stringify(Object.assign({}, x, { u: 0 }));
   const metaOf = (s) => JSON.stringify(META_KEYS.map((k) => s[k]));
+
+  /* ───────── 읽은 데이터 거르기 ───────── */
+  // 사람이 쓴 글: 화면에 낼 때 esc()로 바꾸므로 그대로 둠. 새로 글 칸을 만들면 여기에 넣어야 따옴표 같은 글자가 안 빠짐
+  const TEXT_KEYS = new Set(['title', 'memo', 'location', 'name', 'label', 'text', 'body', 'unit', 'urls', 'icsUid', 'savedAt']);
+  const NUM_KEYS = new Set(['u', 'at', 'metaU', 'width', 'days', 'interval', 'weekStart', 'dayStartHour', 'dayEnd', 'wrapHour', 'focusMins', 'newDur', 'notify', 'notifyExtra']);
+  const ONE_KEYS = new Set(['id', 'start', 'end', 'date', 'endDate', 'until']); // 목록이나 묶음이 오면 안 되는 칸
+  const LIST_KEYS = new Set([...ITEM_KEYS, 'templates', 'trash']);
+  const strip = (x) => x.replace(/[<>"'&`]/g, '');
+  const toNum = (x) => (typeof x === 'string' ? parseFloat(x) : x);
+  const head = (re, x) => (re.exec(x) || [null])[0];
+  function cleanStr(key, x) {
+    if (TEXT_KEYS.has(key)) return x;
+    if (key === 'color') return !x || /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(x) ? x : '#4c6ef5';
+    if (key === 'start' || key === 'end') return x && head(/^\d{1,2}:\d{2}/, x);
+    if (key === 'endDate' || key === 'until') return x && head(/^\d{4}-\d{2}-\d{2}/, x);
+    if (key === 'date') return head(/^\d{4}-\d{2}-\d{2}/, x) || strip(x);
+    return strip(x);
+  }
+  /** 데이터를 직접 고쳐서 돌려줌. 앱이 만든 데이터는 하나도 바뀌지 않음 */
+  function clean(node, key = '') {
+    if (key === 'color' && node != null && typeof node !== 'string') return '#4c6ef5';
+    if (ONE_KEYS.has(key) && node && typeof node === 'object') return null;
+    if (NUM_KEYS.has(key)) {
+      if (Array.isArray(node)) return node.map(toNum).filter(Number.isFinite);
+      if (typeof node === 'string') { const n = toNum(node); return Number.isFinite(n) ? n : undefined; }
+    }
+    if (typeof node === 'string') return cleanStr(key, node);
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) {
+      if (LIST_KEYS.has(key)) node = node.filter((x) => x && typeof x === 'object');
+      // 기록 양식의 고르기 목록(options)은 글자 그대로가 글
+      node.forEach((x, i) => { node[i] = key === 'options' && typeof x === 'string' ? x : clean(x, typeof x === 'string' ? key : ''); });
+      return node;
+    }
+    const free = key === 'fields' || key === 'props'; // { 칸 아이디: 적은 값 }
+    for (const k of Object.keys(node)) {
+      const v = node[k], k2 = strip(k);
+      const v2 = free && typeof v === 'string' ? v : clean(v, free ? '' : k2); // 고친 이름으로 검사
+      if (k2 === k && v2 !== undefined && k !== '__proto__') { node[k] = v2; continue; }
+      delete node[k];
+      if (k2 !== '__proto__' && v2 !== undefined && !Object.prototype.hasOwnProperty.call(node, k2)) node[k2] = v2;
+    }
+    return node;
+  }
 
   /** before → after 사이에 바뀐 항목에 수정 시각을 붙임 (after를 직접 고침) */
   function stamp(before, after, now) {
@@ -55,16 +100,18 @@
 
   /** 두 데이터를 합친 새 데이터 (a의 화면 배치 등 기기별 설정은 a를 유지) */
   function merge(a, b, now = Date.now()) {
+    b = clean(clone(b)); // 아이디를 먼저 걸러야 같은 것끼리 만남
     const out = Object.assign({}, a);
     const tomb = Object.assign({}, a.tomb || {});
     for (const [id, t] of Object.entries(b.tomb || {})) tomb[id] = Math.max(tomb[id] || 0, t);
     const cutoff = now - TOMB_DAYS * 86400000;
     for (const id of Object.keys(tomb)) if (tomb[id] < cutoff) delete tomb[id];
 
+    const arr = (x) => (Array.isArray(x) ? x.filter((y) => y && typeof y === 'object') : []); // 고친 파일이라 목록이 아닐 수도 있음
     for (const key of ITEM_KEYS) {
       const map = new Map();
-      for (const x of a[key] || []) map.set(x.id, x);
-      for (const x of b[key] || []) {
+      for (const x of arr(a[key])) map.set(x.id, x);
+      for (const x of arr(b[key])) {
         const cur = map.get(x.id);
         if (!cur || (x.u || 0) > (cur.u || 0)) map.set(x.id, x);
       }
@@ -78,10 +125,10 @@
     }
 
     const seen = new Set();
-    out.trash = [...(a.trash || []), ...(b.trash || [])]
+    out.trash = [...arr(a.trash), ...arr(b.trash)]
       .filter((t) => { const k = `${t.item && t.item.id}|${t.at}`; if (seen.has(k)) return false; seen.add(k); return true; })
       // 다시 살아난 항목은 휴지통에서 뺌
-      .filter((t) => !(out[TRASH_KEYS[t.kind]] || []).some((x) => x.id === t.item.id))
+      .filter((t) => !(out[TRASH_KEYS[t.kind]] || []).some((x) => t.item && x.id === t.item.id))
       .sort((x, y) => y.at - x.at)
       .slice(0, TRASH_MAX);
     return out;
@@ -99,7 +146,7 @@
 
   /** 담긴 내용이 같은지 (저장 시각 제외) */
   function sameData(a, b) {
-    const byId = (list) => list.slice().sort((x, y) => (x.id < y.id ? -1 : 1)); // 기록은 순서가 뜻이 없어 순서만 다르면 같은 것
+    const byId = (list) => (Array.isArray(list) ? list : []).slice().sort((x, y) => (x.id < y.id ? -1 : 1)); // 기록은 순서가 뜻이 없어 순서만 다르면 같은 것
     const pick = (s) => { const p = payload(s); delete p.savedAt; p.records = byId(p.records); p.recordTypes = byId(p.recordTypes); return JSON.stringify(p); };
     return pick(a) === pick(b);
   }
@@ -410,5 +457,5 @@
     };
   }
 
-  return { TRASH_KEYS, stamp, removedItems, merge, payload, sameData, undoLog, GitHubStore, SyncError, toB64, fromB64 };
+  return { TRASH_KEYS, clean, stamp, removedItems, merge, payload, sameData, undoLog, GitHubStore, SyncError, toB64, fromB64 };
 });

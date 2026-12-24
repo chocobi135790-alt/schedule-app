@@ -55,6 +55,7 @@
 
   /* ───────── 데이터 (PC 화면과 같은 저장소) ───────── */
   function withDefaults(s) {
+    if (S.clean) S.clean(s); // 색·아이디 등에 숨은 코드 거르기 (백업 파일·동기화 모두 여기를 지남)
     s.version = s.version || 1;
     s.events = Array.isArray(s.events) ? s.events : [];
     s.tasks = Array.isArray(s.tasks) ? s.tasks : [];
@@ -522,7 +523,7 @@
         if (!Array.isArray(data.events) || !Array.isArray(data.tasks)) throw new Error('일정 파일이 아니에요');
       } catch (e) { toast(`불러올 수 없어요: ${e.message}`); return; }
       openSheet(`<h3 class="sh-title">저장한 파일 불러오기</h3>
-        <p class="muted">${esc(file.name)} · 일정 ${data.events.length}개, 할 일 ${data.tasks.length}개${(data.records || []).length ? `, 기록 ${data.records.length}개` : ''}</p>
+        <p class="muted">${esc(file.name)} · 일정 ${data.events.length}개, 할 일 ${data.tasks.length}개${Array.isArray(data.records) && data.records.length ? `, 기록 ${data.records.length}개` : ''}</p>
         <button class="btn primary wide" data-mode="merge">합치기 (지금 일정은 두고 더하기)</button>
         <button class="btn wide" data-mode="replace">변경 (지금 일정을 파일 내용으로)</button>
         <button class="btn ghost wide" data-close>취소</button>`, (m) => {
