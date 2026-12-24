@@ -325,7 +325,7 @@
     const draw = () => {
       const date = ui.selectedDate;
       box.innerHTML = `
-        ${state.templates.length ? '<p class="rt-intro">자주 반복하는 하루를 저장해 두고, 다른 날에 한 번에 넣어요.</p>' : ''}
+        ${state.templates.length && box.classList.contains('tpl-box') ? '<p class="rt-intro">자주 반복하는 하루를 저장해 두고, 다른 날에 한 번에 넣어요.</p>' : ''}
         ${state.templates.map((t) => {
           const open = mode && mode.id === t.id ? mode.kind : '';
           let extra = '';
@@ -361,7 +361,7 @@
           <button class="btn sm" data-act="save-day">＋ ${shortD(date)} 시간표를 루틴으로 저장</button>
           <button class="btn sm" data-act="blank">＋ 빈 루틴 만들기</button>
         </div>` : `<div class="rt-empty">
-          <p>아직 루틴이 없어요. 자주 반복하는 하루를 시간표에 만들어 두고 저장하면, 다른 날에 한 번에 넣을 수 있어요.</p>
+          <p>아직 루틴이 없어요. 시간표에 하루를 만들어 두고 저장하면 돼요.</p>
           <button class="btn primary" data-act="save-day">＋ ${shortD(date)} 시간표를 루틴으로 저장</button>
           <button class="btn sm ghost" data-act="blank">빈 루틴부터 만들기</button>
         </div>`}`;
@@ -428,7 +428,7 @@
 
   function openTemplates() {
     openModal('<h3>🗓 하루 루틴</h3><div class="tpl-box"></div><div class="modal-actions"><span class="spacer"></span><button class="btn" data-act="close">닫기</button></div>', (m) => {
-      m.classList.add('wide');
+      m.classList.add('wide', 'tpl-modal');
       templatesUI($('.tpl-box', m), closeModal);
       $('[data-act="close"]', m).onclick = closeModal;
     }, { focus: false });
@@ -439,7 +439,6 @@
   function propsUI(box) {
     const draw = () => {
       box.innerHTML = `
-        <p class="muted-s" style="margin-top:0">일정과 할 일에 붙일 분류를 마음대로 만드세요. 예: 태그, 중요도, 상태, 준비물, 함께하는 사람</p>
         ${state.props.map((p, i) => `
           <div class="prop-card" data-i="${i}">
             <div class="prop-head">

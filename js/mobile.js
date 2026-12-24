@@ -227,7 +227,7 @@
 
   /* ───────── 꾸미기 (나만의 앱) ───────── */
   const LOOKS = [
-    ['basic', '기본', '#4c6ef5', ''],
+    ['basic', '기본', '#2563eb', ''],
     ['lavender', '라벤더', '#7048e8', '#f4f1fd'],
     ['forest', '숲', '#2f9e44', '#eff7f1'],
     ['sunset', '노을', '#f76707', '#fdf3ec'],
@@ -406,7 +406,7 @@
           return `<div class="rt-card" data-id="${t.id}"><div class="rt-head"><b>${esc(t.name)}</b><small>${t.items.length}개</small></div>
             ${routineBar(t.items)}
             ${extra || `<div class="btns"><button class="btn primary" data-act="apply">넣기…</button><button class="btn" data-act="edit">수정</button><button class="btn danger" data-act="del">삭제</button></div>`}</div>`;
-        }).join('') || '<p class="muted">아직 루틴이 없어요. 자주 반복하는 하루를 시간표에 만들어 두고 아래 버튼으로 저장하면, 다른 날에 한 번에 넣을 수 있어요.</p>'}
+        }).join('') || '<p class="muted">아직 루틴이 없어요. 시간표에 하루를 만들어 두고 저장하면 돼요.</p>'}
         <div class="btns"><button class="btn" data-act="save-day">＋ ${esc(shortDate(date))} 시간표를 루틴으로</button><button class="btn" data-act="blank">＋ 빈 루틴</button></div>`;
       bindKind(m, () => date, () => '');
       for (const card of $$('.rt-card', m)) {
