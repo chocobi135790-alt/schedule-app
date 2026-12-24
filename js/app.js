@@ -2969,7 +2969,7 @@
         if (b.dataset.link === 'ai') {
           const when = `${f('date').value}${f('allday').checked ? '' : ` ${f('start').value}`}`;
           closeModal();
-          window.ScheduleAI.open(`"${title || '이 일정'}" (${when}${loc ? `, 장소: ${loc}` : ''}) 일정에 대해 알려줘. 장소 정보, 가는 방법, 미리 챙길 것을 짧게 정리해줘.`, true);
+          window.ScheduleAI.open(() => `"${title || '이 일정'}" (${when}${loc && KIT().scope().loc ? `, 장소: ${loc}` : ''}) 일정에 대해 알려줘. 장소 정보, 가는 방법, 미리 챙길 것을 짧게 정리해줘.`, true);
           return;
         }
         const q = b.dataset.link.endsWith('map') ? (loc || title) : `${title} ${loc}`.trim();
@@ -3684,15 +3684,17 @@
   };
 
   /* ───────── AI 도우미 연결 (js/ai.js가 사용) ───────── */
+  const KIT = () => window.ScheduleAiKit;
   function aiContext() {
+    const sc = KIT().scope(); // 사용자가 고른 보낼 것
     const today = todayStr();
     const n = new Date();
     const lines = [];
     lines.push(`오늘: ${today} (${WD_NAMES[n.getDay()]}), 지금 ${toHM(n.getHours() * 60 + n.getMinutes())}`);
     lines.push(`사용자가 보고 있는 날짜: ${ui.selectedDate} (${WD_NAMES[parseYmd(ui.selectedDate).getDay()]})`);
-    lines.push('');
-    lines.push('일정 (지난 3일 ~ 앞으로 28일). 형식: [id] 날짜 시간 제목 @장소 {항목} ↻반복');
-    for (let i = -3; i <= 28; i++) {
+    if (sc.events) lines.push('');
+    if (sc.events) lines.push('일정 (지난 3일 ~ 앞으로 28일). 형식: [id] 날짜 시간 제목 @장소 {항목} ↻반복');
+    for (let i = -3; sc.events && i <= 28; i++) {
       const ds = ymd(addDays(parseYmd(today), i));
       const hol = K.holidayName(ds);
       const evs = eventsOn(ds);
@@ -3701,17 +3703,20 @@
       for (const e of evs) {
         const props = propSearchText(e);
         if (isMulti(e) && e.date !== ds) continue; // 여러 날 일정은 시작일에 한 번만
-        lines.push(`  - [${e.id}] ${isMulti(e) ? `${e.date}${e.start ? ` ${e.start}` : ''} ~ ${e.endDate}${e.end && e.start ? ` ${e.end}` : ''} (여러 날)` : e.start ? `${e.start}-${e.end}` : '종일'} ${e.title}${e.location ? ` @${e.location}` : ''}${props ? ` {${props}}` : ''}${e.repeat ? ` ↻${K.repeatLabel(e.repeat, e.seriesDate || e.date)}` : ''}${e.memo ? ` (메모: ${e.memo.slice(0, 80)})` : ''}`);
+        lines.push(`  - [${e.id}] ${isMulti(e) ? `${e.date}${e.start ? ` ${e.start}` : ''} ~ ${e.endDate}${e.end && e.start ? ` ${e.end}` : ''} (여러 날)` : e.start ? `${e.start}-${e.end}` : '종일'} ${e.title}${sc.loc && e.location ? ` @${e.location}` : ''}${props ? ` {${props}}` : ''}${e.repeat ? ` ↻${K.repeatLabel(e.repeat, e.seriesDate || e.date)}` : ''}${e.memo ? (sc.memo ? ` (메모: ${e.memo.slice(0, 80)})` : ' (메모 있음)') : ''}`);
       }
     }
     const tasks = state.tasks.filter((t) => !t.done);
-    lines.push('');
-    lines.push('미완료 할 일:');
-    for (const t of tasks) {
+    if (sc.tasks) lines.push('', '미완료 할 일:');
+    for (const t of sc.tasks ? tasks : []) {
       const subs = t.subs || [];
       lines.push(`  - [${t.id}] ${t.title}${t.date ? ` (날짜 ${t.date})` : ''}${t.repeat ? ` ↻${K.repeatLabel(t.repeat, t.date || today)}` : ''}${subs.length ? ` [세부 ${subs.filter((x) => x.done).length}/${subs.length}: ${subs.map((x) => `${x.done ? '✓' : '○'}${x.title}`).join(', ')}]` : ''}`);
     }
-    if (!tasks.length) lines.push('  (없음)');
+    if (sc.tasks && !tasks.length) lines.push('  (없음)');
+    const recs = KIT().recordLines(state, sc, today);
+    if (recs.length) lines.push('', '기록 (최근 30일):', ...recs);
+    const types = KIT().sentTypes(state, sc);
+    if (types.length) lines.push('', `기록 분류: ${types.join(', ')}`);
     return lines.join('\n');
   }
 
@@ -3721,12 +3726,12 @@
   // AI가 보낸 변경 하나를 검사. 문제가 있으면 이유 문자열, 없으면 null
   function aiChangeError(c) {
     if (!c || typeof c !== 'object') return '변경 형식이 잘못되었습니다';
-    if (!['add_event', 'update_event', 'delete_event', 'add_task'].includes(c.action)) return `알 수 없는 action: ${c.action}`;
+    if (!['add_event', 'update_event', 'delete_event', 'add_task', ...(RD ? ['add_record'] : [])].includes(c.action)) return `알 수 없는 action: ${c.action}`;
     if (c.date != null && !isYmd(c.date)) return `날짜 형식 오류: ${c.date}`;
     if (c.occurrence_date != null && !isYmd(c.occurrence_date)) return `날짜 형식 오류: ${c.occurrence_date}`;
     if (c.start != null && !isHM(c.start)) return `시간 형식 오류: ${c.start}`;
     if (c.end != null && !isHM(c.end)) return `시간 형식 오류: ${c.end}`;
-    if ((c.action === 'add_event' || c.action === 'add_task') && !(c.title || '').trim()) return '제목이 없습니다';
+    if (['add_event', 'add_task', 'add_record'].includes(c.action) && !String(c.title || '').trim()) return '제목이 없습니다';
     if (c.action === 'add_event' && !c.date) return '날짜가 없습니다';
     if (c.action === 'update_event' || c.action === 'delete_event') {
       if (!c.event_id || !findEvent(state, c.event_id)) return `일정을 찾을 수 없습니다: ${c.event_id}`;
@@ -3734,20 +3739,46 @@
     return null;
   }
 
+  // 추가 제안 → 고칠 수 있는 한 줄 (js/aikit.js). 고친 것은 toChange로 되돌려 반영
+  function aiItemOf(c) {
+    const kind = { add_event: 'event', add_task: 'task', add_record: 'record' }[c.action];
+    if (!kind) return null;
+    const start = kind === 'event' && c.start ? c.start : null;
+    const type = RD && (RD.typesOf(state).find((t) => t.name === c.record_type) || RD.typesOf(state).find((t) => t.id === RD.DIARY) || RD.typesOf(state)[0]);
+    return Object.assign({ kind, title: c.title.trim(), date: c.date || (kind === 'record' ? todayStr() : null), start, location: c.location || '',
+      end: start ? (c.end && toMin(c.end) > toMin(start) ? c.end : toHM(Math.min(toMin(start) + 60, 23 * 60 + 59))) : null }, kind === 'record' ? { type: type ? type.id : '', body: c.memo || '' } : { memo: c.memo || '' });
+  }
+  const aiHost = { state: () => state, events: (ds) => eventsOn(ds), nowMin: (ds) => { const n = new Date(); return ds === todayStr() ? n.getHours() * 60 + n.getMinutes() : 0; } };
+
+  // 수정 제안이 실제로 바꿀 값 (카드에 보이는 것과 저장되는 것이 같도록 한곳에서 만듦)
+  function aiChangesOf(c, ev) {
+    const changes = {};
+    for (const k of ['title', 'date', 'start', 'end', 'location', 'memo']) if (c[k] != null) changes[k] = c[k];
+    if (changes.title != null) { changes.title = String(changes.title).trim(); if (!changes.title) delete changes.title; }
+    // 여러 날 일정의 날짜를 옮기면 끝나는 날도 같이 옮김
+    if (changes.date && isMulti(ev)) changes.endDate = shiftYmd(changes.date, K.spanDays(ev));
+    if (changes.start && !isMulti(ev) && (!changes.end || toMin(changes.end) <= toMin(changes.start))) {
+      const dur = ev.start ? Math.max(toMin(ev.end) - toMin(ev.start), 15) : 60;
+      changes.end = toHM(toMin(changes.start) + dur);
+    }
+    return changes;
+  }
+
   function aiDescribe(c) {
     const when = (date, start, end) => `${date ? formatDateKo(date) : ''}${start ? ` ${start}${end ? `–${end}` : ''}` : (date ? ' 종일' : '')}`;
     if (c.action === 'add_event') return { kind: '일정 추가', text: `${when(c.date, c.start, c.end)} · ${c.title}${c.location ? ` @${c.location}` : ''}` };
+    if (c.action === 'add_record') return { kind: '기록 추가', text: c.title };
     if (c.action === 'add_task') return { kind: '할 일 추가', text: `${c.title}${c.date ? ` (${formatDateKo(c.date)})` : ''}` };
     const ev = findEvent(state, c.event_id);
     const name = ev ? ev.title : c.event_id;
     const occ = ev && ev.repeat ? ` (${formatDateKo(c.occurrence_date || nextOccurrence(ev) || ev.date)} 회차만)` : '';
     if (c.action === 'delete_event') return { kind: '일정 삭제', text: `${name}${occ}` };
-    const diffs = [];
-    if (c.title && ev && c.title !== ev.title) diffs.push(`제목 → ${c.title}`);
-    if (c.date) diffs.push(`날짜 → ${formatDateKo(c.date)}`);
-    if (c.start) diffs.push(`시간 → ${c.start}${c.end ? `–${c.end}` : ''}`);
+    const diffs = [], to = ev ? aiChangesOf(c, ev) : {};
+    if (to.title && ev && to.title !== ev.title) diffs.push(`제목 → ${to.title}`);
+    if (c.date) diffs.push(`날짜 → ${formatDateKo(c.date)}${to.endDate ? ` ~ ${formatDateKo(to.endDate)}` : ''}`);
+    if (to.start || to.end) diffs.push(`시간 → ${to.start || (ev && ev.start) || ''}–${to.end || (ev && ev.end) || ''}`);
     if (c.location != null && ev && c.location !== ev.location) diffs.push(`장소 → ${c.location || '(없음)'}`);
-    if (c.memo != null && ev && c.memo !== ev.memo) diffs.push('메모 변경');
+    if (c.memo != null && ev && c.memo !== ev.memo) diffs.push(`메모 → ${c.memo || '(없음)'}`);
     return { kind: '일정 수정', text: `${name}${occ}: ${diffs.join(', ') || '변경 없음'}` };
   }
 
@@ -3769,15 +3800,12 @@
       mutate(label, (s) => s.tasks.push({ id: uid(), title: c.title.trim(), done: false, date: c.date || null, memo: c.memo || '', props: {} }));
       return null;
     }
-    const ev = findEvent(state, c.event_id);
-    const changes = {};
-    for (const k of ['title', 'date', 'start', 'end', 'location', 'memo']) if (c[k] != null) changes[k] = c[k];
-    // 여러 날 일정의 날짜를 옮기면 끝나는 날도 같이 옮김
-    if (changes.date && isMulti(ev)) changes.endDate = shiftYmd(changes.date, K.spanDays(ev));
-    if (changes.start && !isMulti(ev) && (!changes.end || toMin(changes.end) <= toMin(changes.start))) {
-      const dur = ev.start ? Math.max(toMin(ev.end) - toMin(ev.start), 15) : 60;
-      changes.end = toHM(toMin(changes.start) + dur);
+    if (c.action === 'add_record') {
+      mutate(label, (s) => KIT().add(s, [aiItemOf(c)], uid, COLORS[4]));
+      return null;
     }
+    const ev = findEvent(state, c.event_id);
+    const changes = aiChangesOf(c, ev);
     if (ev.repeat) {
       const occ = c.occurrence_date || nextOccurrence(ev) || ev.date;
       const inst = eventsOn(occ).find((x) => x.id === ev.id);
@@ -3797,91 +3825,63 @@
       const t = state.tasks.find((x) => x.id === id);
       if (!t) return null;
       return { kind, id, title: t.title, location: '', label: `✅ ${t.title}`,
-        text: `할 일: ${t.title}${t.date ? ` (${t.date} ${WD_NAMES[parseYmd(t.date).getDay()]})` : ' (날짜 없음)'}${t.done ? ' [끝냄]' : ''}${t.memo ? ` — 메모: ${t.memo}` : ''} [${t.id}]` };
+        text: `할 일: ${t.title}${t.date ? ` (${t.date} ${WD_NAMES[parseYmd(t.date).getDay()]})` : ' (날짜 없음)'}${t.done ? ' [끝냄]' : ''}${t.memo && KIT().scope().memo ? ` — 메모: ${t.memo}` : ''} [${t.id}]` };
     }
     const e = (date ? eventsOn(date) : []).find((x) => x.id === id) || findEvent(state, id);
     if (!e) return null;
     const ds = date || e.date;
     const when = e.start ? `${e.start}–${e.end || ''}` : '하루 종일';
-    return { kind: 'event', id, date: ds, title: e.title, location: e.location || '', label: `📅 ${md(ds)} ${e.start || ''} ${e.title}`.replace(/\s+/g, ' '),
-      text: `일정: ${ds} (${WD_NAMES[parseYmd(ds).getDay()]}) ${when} ${e.title}${e.location ? ` @${e.location}` : ''}${e.memo ? ` — 메모: ${e.memo}` : ''} [${e.id}]` };
+    const sc = KIT().scope(), loc = sc.loc ? e.location || '' : '';
+    return { kind: 'event', id, date: ds, title: e.title, location: loc, label: `📅 ${md(ds)} ${e.start || ''} ${e.title}`.replace(/\s+/g, ' '),
+      text: `일정: ${ds} (${WD_NAMES[parseYmd(ds).getDay()]}) ${when} ${e.title}${loc ? ` @${loc}` : ''}${e.memo && sc.memo ? ` — 메모: ${e.memo}` : ''} [${e.id}]` };
   }
 
   /* 무료 AI (ChatGPT 등 사이트를 열어 물어보기)에 보낼 질문 */
   function aiFreePrompt(ask) {
+    const sc = KIT().scope(); // 사용자가 고른 보낼 것
     const today = todayStr();
     const wd = (ds) => WD_NAMES[parseYmd(ds).getDay()];
     const lines = [];
-    for (let i = -1; i < 15 && lines.length < 40; i++) {
+    for (let i = -1; sc.events && i < 15 && lines.length < 40; i++) {
       const ds = ymd(addDays(parseYmd(today), i));
-      for (const e of eventsOn(ds)) lines.push(`- ${ds} (${wd(ds)}) ${e.start && !isMulti(e) ? `${e.start}-${e.end || ''}` : '하루종일'} ${e.title}${e.location ? ` @${e.location}` : ''}`);
+      for (const e of eventsOn(ds)) lines.push(`- ${ds} (${wd(ds)}) ${e.start && !isMulti(e) ? `${e.start}-${e.end || ''}` : '하루종일'} ${e.title}${sc.loc && e.location ? ` @${e.location}` : ''}${sc.memo && e.memo ? ` (메모: ${e.memo.slice(0, 80)})` : ''}`);
     }
     const tasks = state.tasks.filter((t) => !t.done).slice(0, 15).map((t) => `- ${t.date || '날짜없음'} ${t.title}`);
+    const recs = KIT().recordLines(state, sc, today);
     return `나는 일정 관리 앱을 쓰고 있어. 아래 내 일정을 참고해서 부탁을 들어줘.
 오늘: ${today} (${wd(today)})${ui.selectedDate !== today ? `\n지금 보고 있는 날: ${ui.selectedDate} (${wd(ui.selectedDate)})` : ''}
-
+${sc.events ? `
 [내 일정 (어제부터 2주)]
 ${lines.slice(0, 40).join('\n') || '- 없음'}
-
+` : ''}${sc.tasks ? `
 [할 일]
 ${tasks.join('\n') || '- 없음'}
-
+` : ''}${recs.length ? `
+[내 기록 (최근 30일)]
+${recs.join('\n')}
+` : ''}
 [부탁]
 ${ask}
 
 [답하는 방법]
 일정이나 할 일을 새로 넣자고 할 때는, 넣을 것을 아래 형식으로 한 줄에 하나씩 먼저 써 줘. 이미 있는 일정과 시간이 겹치지 않게 해 줘.
-일정: YYYY-MM-DD HH:MM-HH:MM 제목 @장소
-일정: YYYY-MM-DD 하루종일 제목
-할일: YYYY-MM-DD 제목
-(장소가 없으면 @장소는 빼고, 날짜가 없는 할 일은 "할일: 날짜없음 제목")
+${KIT().FORMAT(state)}
 넣을 것이 없는 질문(길 찾기, 정리 등)이면 형식 없이 짧고 읽기 쉽게 답해 줘.`;
   }
 
-  // AI 답에서 "일정: 2026-12-20 19:00-20:00 헬스 @동네 헬스장" 같은 줄만 골라냄 (휴대폰 화면과 같은 규칙)
-  function aiParseAnswer(text) {
-    const out = [];
-    const pd = (d) => { const m = d.match(/(\d{4})-(\d{1,2})-(\d{1,2})/); if (!m) return null; const s = `${m[1]}-${pad(+m[2])}-${pad(+m[3])}`; return ymd(parseYmd(s)) === s ? s : null; };
-    const pt = (t) => { if (!t) return null; const [h, mi] = t.split(':').map(Number); return h >= 0 && h < 24 && mi >= 0 && mi < 60 ? toHM(h * 60 + mi) : null; };
-    for (const raw of String(text || '').split(/\r?\n/)) {
-      const l = raw.replace(/[*`_#>]/g, '').replace(/^\s*(?:[-•·▪]|\d+[.)])\s*/, '').trim();
-      const m = l.match(/^(일정|할\s*일)\s*[:：]\s*(\d{4}-\d{1,2}-\d{1,2}|날짜\s*없음)(?:\s*~\s*(\d{4}-\d{1,2}-\d{1,2}))?\s*(?:(\d{1,2}:\d{2})\s*[-~–—]\s*(\d{1,2}:\d{2})|(\d{1,2}:\d{2})|하루\s*종일|종일)?\s*(.*)$/);
-      if (!m) continue;
-      const kind = m[1].startsWith('일정') ? 'event' : 'task';
-      const date = /없음/.test(m[2]) ? null : pd(m[2]);
-      if (kind === 'event' && !date) continue;
-      const endDate = m[3] ? pd(m[3]) : null;
-      const start = pt(m[4] || m[6]);
-      let end = pt(m[5]);
-      if (start && (!end || toMin(end) <= toMin(start))) end = toHM(Math.min(toMin(start) + 60, 23 * 60 + 59));
-      let title = (m[7] || '').trim();
-      let location = '';
-      const at = title.match(/\s*@\s*([^@]+)$/);
-      if (at) { location = at[1].trim(); title = title.slice(0, at.index).trim(); }
-      title = title.replace(/^[-–—:\s]+/, '').trim();
-      if (!title) continue;
-      const it = { kind, date, endDate: endDate && date && endDate > date ? endDate : null, start: kind === 'event' ? start : null, end: kind === 'event' ? end : null, title, location };
-      it.clash = kind === 'event' && !!start && eventsOn(date).some((e) => e.start && !isMulti(e) && toMin(e.start) < toMin(end) && toMin(e.end || e.start) > toMin(start));
-      out.push(it);
-    }
-    return out;
-  }
   function aiAddParsed(items) {
     if (!items.length) return;
     mutate(`AI 답에서 ${items.length}개를 넣었습니다`, (s) => {
-      for (const it of items) {
-        if (it.kind === 'task') s.tasks.push({ id: uid(), title: it.title, done: false, date: it.date, memo: '', props: {} });
-        else s.events.push({ id: uid(), title: it.title, date: it.date, endDate: it.endDate || undefined, start: it.start, end: it.end, location: it.location, color: COLORS[4], memo: 'AI 제안', props: {} });
-      }
+      KIT().add(s, items, uid, COLORS[4]);
     });
-    const first = items.find((it) => it.date);
+    const first = items.find((it) => it.date && it.kind !== 'record');
     if (first) goDate(first.date);
   }
 
   window.ScheduleBridge = {
     context: aiContext, validate: aiChangeError, describe: aiDescribe, apply: aiApply,
     goDate, toast, esc, formatDateKo,
-    describeItem: aiDescribeItem, freePrompt: aiFreePrompt, parseAnswer: aiParseAnswer, addParsed: aiAddParsed, endDrag: () => endItemDrag(),
+    describeItem: aiDescribeItem, freePrompt: aiFreePrompt, parseAnswer: (text) => KIT().parse(text, state, todayStr()), itemOf: aiItemOf, host: aiHost, addParsed: aiAddParsed, endDrag: () => endItemDrag(),
   };
 
   /* ───────── 테마 (밝게 · 어둡게) ───────── */
@@ -4155,7 +4155,7 @@ ${ask}
 
   /* ───────── 시작 ───────── */
   const REC = RD && RD.create({
-    mobile: false, state: () => state, mutate, toast, eventsOn, render,
+    mobile: false, sendsRecords: () => !!KIT() && KIT().scope().rec, state: () => state, mutate, toast, eventsOn, render,
     open: (html, init, cls) => openModal(html, (m) => { m.classList.add(cls); init(m); }),
     close: closeModal,
     openItem(kind, id, date) {

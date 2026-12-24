@@ -1,0 +1,54 @@
+/* AI에 보낼 것, 받은 답 검토 카드 (PC와 휴대폰이 함께 씀) */
+.ak-scope { display: grid; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-size: 14.5px; }
+.ak-scope .ak-row { display: flex; align-items: center; gap: 10px; min-height: 36px; color: var(--text); cursor: pointer; }
+.ak-row.sub { padding-left: 28px; }
+.ak-row.off { opacity: .45; cursor: default; }
+.ak-row small, .ak-scope summary small { color: var(--muted); font-size: 13px; font-weight: 500; }
+.ak-scope input[type="checkbox"], .ak-item > input[type="checkbox"] { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+.ak-types { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 6px 28px; }
+.ak-types button { min-height: 34px; padding: 0 13px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font-size: 13.5px; text-decoration: line-through; cursor: pointer; }
+.ak-types button.on { border-color: var(--accent); background: var(--accent-weak); color: var(--text); text-decoration: none; }
+.ak-scope summary { min-height: 36px; display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
+.ak-scope pre { max-height: 240px; margin: 4px 0 0; padding: 10px 12px; overflow: auto; border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.ak-card { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden; font-size: 14px; }
+.ak-head { display: flex; justify-content: space-between; gap: 8px; padding: 11px 13px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, #7048e8 9%, var(--panel)); color: var(--text); font-size: 15px; font-weight: 700; }
+.ak-head small { color: var(--muted); font-size: 13px; font-weight: 500; }
+.ak-group { padding: 11px 13px 0; color: var(--muted); font-size: 13px; font-weight: 700; }
+.ak-item { display: flex; gap: 11px; padding: 9px 13px; }
+.ak-item + .ak-item { border-top: 1px solid var(--line-soft); }
+.ak-item > input[type="checkbox"] { margin-top: 9px; }
+.ak-edit { flex: 1; min-width: 0; display: grid; gap: 7px; }
+.ak-edit input { min-width: 0; height: 38px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; font-size: 14px; }
+.ak-edit input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-weak); }
+.ak-edit .ak-title { width: 100%; font-size: 15px; font-weight: 700; }
+.ak-when { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; color: var(--muted); font-size: 13.5px; }
+.ak-when input[type="date"] { width: 138px; }
+.ak-time { display: inline-flex; align-items: center; gap: 5px; }
+.ak-time i { font-style: normal; }
+.ak-time input { width: 112px; }
+.ak-time input::-webkit-calendar-picker-indicator { display: none; } /* 좁은 카드에서 시각이 잘리지 않게 */
+.ak-body { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.ak-dup { margin: 0; color: var(--muted); font-size: 13px; }
+.ak-clash { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 9px; border-radius: 9px; background: color-mix(in srgb, #f08c00 15%, var(--panel)); color: var(--text); font-size: 13.5px; }
+.ak-clash span { flex: 1 1 100%; overflow-wrap: anywhere; }
+.ak-clash button { min-height: 32px; padding: 0 12px; border: 1px solid color-mix(in srgb, #f08c00 55%, var(--line)); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.ak-foot { display: flex; justify-content: flex-end; padding: 11px 13px; border-top: 1px solid var(--line); }
+.pp-item .ak-edit { padding-top: 6px; }
+
+/* PC: AI 창 위에 뜨는 보낼 것 칸 */
+.ai-scope { position: absolute; z-index: 5; top: 54px; left: 12px; right: 12px; max-height: calc(100% - 130px); overflow-y: auto; border-radius: 12px; box-shadow: 0 12px 34px rgba(0, 0, 0, .22); }
+.ai-scope[hidden] { display: none; }
+.ai-fail { margin-top: 8px; }
+
+/* 휴대폰: 누르는 것 44px 이상, 입력 글자 16px (확대되지 않게) */
+.m-sheet .ak-scope .ak-row, .m-sheet .ak-scope summary { min-height: 44px; margin: 0; font-size: 15px; }
+.m-sheet .ak-types button, .m-sheet .ak-clash button { min-height: 44px; }
+.m-sheet .ak-edit input { height: 44px; font-size: 16px; }
+.m-sheet .ak-item > input[type="checkbox"], .m-sheet .ak-scope input[type="checkbox"] { width: 24px; height: 24px; }
+.m-sheet .ak-item > input[type="checkbox"] { margin-top: 10px; }
+.m-sheet .ak-when input[type="date"] { flex: 1 1 150px; width: auto; }
+.m-sheet .ak-time { flex: 1 1 210px; }
+.m-sheet .ak-time input { flex: 1; width: 0; min-width: 92px; padding: 0 8px; }
+.m-sheet .ak-foot .btn { width: 100%; height: 48px; }
+.ai-said { margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--bg); color: var(--text); font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -99,7 +99,7 @@
   }
 
   /** 쓰기 창이 다루는 값만 뽑음 */
-  const snap = (r) => JSON.parse(JSON.stringify({ type: r.type, date: r.date, title: r.title || '', body: r.body || '', fields: r.fields || {}, links: r.links || [], urls: r.urls || [], imgs: r.imgs || [] }));
+  const snap = (r) => JSON.parse(JSON.stringify({ type: r.type, date: r.date, title: r.title || '', body: r.body || '', fields: r.fields || {}, links: r.links || [], urls: r.urls || [], imgs: r.imgs || [], noAI: !!r.noAI }));
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   /**
    * 쓰는 사이 다른 기기에서도 고쳤을 때: 내가 건드린 것만 내 것, 나머지는 최신 것
@@ -393,6 +393,7 @@
           <span class="rc-url"><input type="url" name="rc-url" placeholder="링크 주소" aria-label="링크 주소" autocomplete="off"><button type="button" class="btn" data-act="url">추가</button></span>
           <label class="btn rc-photo">사진 넣기 <small>이 기기에만</small><input type="file" accept="image/*" multiple hidden></label></div>
         <div class="rc-imgs"></div>
+        ${host.sendsRecords && host.sendsRecords() ? '<label class="rc-noai"><input type="checkbox" name="rc-noai"> AI에 안 보냄</label>' : ''}
         <p class="rc-need" hidden>제목이나 내용을 써 주세요</p>
         <div class="rc-foot">${old ? '<button type="button" class="btn danger" data-act="del">삭제</button>' : ''}<span class="rc-sp"></span><button type="button" class="btn" data-act="close">닫기</button><button type="button" class="btn primary" data-act="save">저장</button></div>
       </div>`, (m) => {
@@ -445,7 +446,9 @@
           for (const b of $$('[data-cutimg]', m)) b.onclick = () => { form.imgs.splice(+b.dataset.cutimg, 1); keep(); drawImgs(); };
           showImgs($('.rc-imgs', m));
         };
-        const drawAll = () => { title.value = form.title; date.value = form.date; body.value = form.body; url.value = ''; drawTypes(); drawFields(); drawLinks(); drawPick(); drawImgs(); };
+        const noai = $('[name="rc-noai"]', m);
+        if (noai) noai.onchange = () => { form.noAI = noai.checked; keep(); };
+        const drawAll = () => { if (noai) noai.checked = !!form.noAI; title.value = form.title; date.value = form.date; body.value = form.body; url.value = ''; drawTypes(); drawFields(); drawLinks(); drawPick(); drawImgs(); };
         const addUrl = () => {
           if (!url.value.trim()) return true;
           const u = cleanUrl(url.value);
@@ -483,6 +486,7 @@
             else st.records.push(Object.assign({ id: old ? old.id : newId }, data)); // 쓰는 사이 다른 기기가 지웠어도 쓴 글은 남김
           });
           if (!okay) return; // 저장하지 못하면 쓴 글이 보이는 채로 둠
+          if (data.noAI && !b0.noAI && window.ScheduleAiKit) window.ScheduleAiKit.cut(); // 앞서 AI와 나눈 대화도 다시 안 보냄
           gone = true;
           end(slot);
           host.close();

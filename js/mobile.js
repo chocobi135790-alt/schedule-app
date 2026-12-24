@@ -1223,8 +1223,8 @@
     const when = e.start && !isMulti(e) ? `${e.start}–${e.end || ''}` : isMulti(e) ? `${e.date}~${e.endDate}` : '하루 종일';
     return {
       label: `📅 ${parseYmd(d).getMonth() + 1}/${parseYmd(d).getDate()} ${e.start || ''} ${e.title}`.replace(/\s+/g, ' '),
-      location: e.location || '',
-      text: `일정: ${d} (${WD_NAMES[parseYmd(d).getDay()]}) ${when} ${e.title}${e.location ? ` @${e.location}` : ''}${e.memo ? ` — 메모: ${e.memo}` : ''}`,
+      location: KIT().scope().loc ? e.location || '' : '',
+      get text() { const sc = KIT().scope(); return `일정: ${d} (${WD_NAMES[parseYmd(d).getDay()]}) ${when} ${e.title}${sc.loc && e.location ? ` @${e.location}` : ''}${sc.memo && e.memo ? ` — 메모: ${e.memo}` : ''}`; },
     };
   }
 
@@ -1989,60 +1989,39 @@
   const loadPending = () => {
     try { const p = JSON.parse(localStorage.getItem(AI_PENDING) || 'null'); return p && Date.now() - p.at < 3 * 3600 * 1000 ? p : null; } catch (e) { return null; }
   };
+  const KIT = () => window.ScheduleAiKit;
+  const aiHost = { state: () => state, events: (ds) => eventsOn(ds), nowMin: (ds) => { const n = new Date(); return ds === todayStr() ? n.getHours() * 60 + n.getMinutes() : 0; } };
+  const parseAiAnswer = (text) => KIT().parse(text, state, todayStr());
   function buildAiPrompt(ask, date) {
+    const sc = KIT().scope(); // 사용자가 고른 보낼 것
     const today = todayStr();
     const wd = (ds) => WD_NAMES[parseYmd(ds).getDay()];
     const lines = [];
-    for (let i = -1; i < 15 && lines.length < 40; i++) {
+    for (let i = -1; sc.events && i < 15 && lines.length < 40; i++) {
       const ds = shiftYmd(today, i);
-      for (const e of eventsOn(ds)) lines.push(`- ${ds} (${wd(ds)}) ${e.start && !isMulti(e) ? `${e.start}-${e.end || ''}` : '하루종일'} ${e.title}${e.location ? ` @${e.location}` : ''}`);
+      for (const e of eventsOn(ds)) lines.push(`- ${ds} (${wd(ds)}) ${e.start && !isMulti(e) ? `${e.start}-${e.end || ''}` : '하루종일'} ${e.title}${sc.loc && e.location ? ` @${e.location}` : ''}${sc.memo && e.memo ? ` (메모: ${e.memo.slice(0, 80)})` : ''}`);
     }
     const tasks = state.tasks.filter((t) => !t.done).slice(0, 15).map((t) => `- ${t.date || '날짜없음'} ${t.title}`);
+    const recs = KIT().recordLines(state, sc, today);
     return `나는 일정 관리 앱을 쓰고 있어. 아래 내 일정을 참고해서 부탁을 들어줘.
 오늘: ${today} (${wd(today)})${date && date !== today ? `\n지금 보고 있는 날: ${date} (${wd(date)})` : ''}
-
+${sc.events ? `
 [내 일정 (어제부터 2주)]
 ${lines.slice(0, 40).join('\n') || '- 없음'}
-
+` : ''}${sc.tasks ? `
 [할 일]
 ${tasks.join('\n') || '- 없음'}
-
+` : ''}${recs.length ? `
+[내 기록 (최근 30일)]
+${recs.join('\n')}
+` : ''}
 [부탁]
 ${ask}
 
 [답하는 방법 - 꼭 지켜 줘]
 넣을 일정과 할 일을 아래 형식으로 한 줄에 하나씩 써 줘. 이미 있는 일정과 시간이 겹치지 않게 해 줘.
-일정: YYYY-MM-DD HH:MM-HH:MM 제목 @장소
-일정: YYYY-MM-DD 하루종일 제목
-할일: YYYY-MM-DD 제목
-(장소가 없으면 @장소는 빼고, 날짜가 없는 할 일은 "할일: 날짜없음 제목")
+${KIT().FORMAT(state)}
 형식에 맞춘 줄들을 먼저 쓰고, 이유나 설명은 그 아래에 짧게 써 줘.`;
-  }
-  // AI 답에서 "일정: 2026-12-20 19:00-20:00 헬스 @동네 헬스장" 같은 줄만 골라냄
-  function parseAiAnswer(text) {
-    const out = [];
-    const pd = (d) => { const m = d.match(/(\d{4})-(\d{1,2})-(\d{1,2})/); if (!m) return null; const s = `${m[1]}-${pad(+m[2])}-${pad(+m[3])}`; return ymd(parseYmd(s)) === s ? s : null; };
-    const pt = (t) => { if (!t) return null; const [h, mi] = t.split(':').map(Number); return h >= 0 && h < 24 && mi >= 0 && mi < 60 ? toHM(h * 60 + mi) : null; };
-    for (const raw of String(text || '').split(/\r?\n/)) {
-      const l = raw.replace(/[*`_#>]/g, '').replace(/^\s*(?:[-•·▪]|\d+[.)])\s*/, '').trim();
-      const m = l.match(/^(일정|할\s*일)\s*[:：]\s*(\d{4}-\d{1,2}-\d{1,2}|날짜\s*없음)(?:\s*~\s*(\d{4}-\d{1,2}-\d{1,2}))?\s*(?:(\d{1,2}:\d{2})\s*[-~–—]\s*(\d{1,2}:\d{2})|(\d{1,2}:\d{2})|하루\s*종일|종일)?\s*(.*)$/);
-      if (!m) continue;
-      const kind = m[1].startsWith('일정') ? 'event' : 'task';
-      const date = /없음/.test(m[2]) ? null : pd(m[2]);
-      if (kind === 'event' && !date) continue;
-      const endDate = m[3] ? pd(m[3]) : null;
-      let start = pt(m[4] || m[6]);
-      let end = pt(m[5]);
-      if (start && (!end || toMin(end) <= toMin(start))) end = toHM(Math.min(toMin(start) + 60, 23 * 60 + 59));
-      let title = (m[7] || '').trim();
-      let location = '';
-      const at = title.match(/\s*@\s*([^@]+)$/);
-      if (at) { location = at[1].trim(); title = title.slice(0, at.index).trim(); }
-      title = title.replace(/^[-–—:\s]+/, '').trim();
-      if (!title) continue;
-      out.push({ kind, date, endDate: endDate && date && endDate > date ? endDate : null, start: kind === 'event' ? start : null, end: kind === 'event' ? end : null, title, location });
-    }
-    return out;
   }
   async function askClaude(prompt) {
     const c = aiCfg();
@@ -2076,6 +2055,7 @@ ${ask}
     const step1 = `${item ? `<div class="ai-att"><span class="ai-chip">${esc(item.label)}</span><small>이 일정에 대해 물어봐요</small></div>
       <div class="ai-ex att">${itemSugs.map((x) => `<button type="button" data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''}<textarea name="ask" rows="3" placeholder="무엇을 도와드릴까요?">${esc(ask0 || (pending ? pending.ask : ''))}</textarea>
       <div><span class="lbl">어떤 AI에게 물어볼까요?</span><div class="ai-tiles small">${aiTiles(app)}</div></div>
+      <details class="adv ai-send"><summary>AI에 보낼 것</summary><div class="ai-scope-m"></div></details>
       <button class="btn primary wide" data-act="ask"></button>`;
     const step2 = `<div class="ai-step2" ${back ? '' : 'hidden'}>
         ${back ? `<button type="button" class="btn primary wide big-clip" data-act="clip">📋 ${esc(aiName(pending.app))}에서 복사한 답 넣기</button>
@@ -2094,60 +2074,64 @@ ${ask}
         const st = toMin(f('start').value || '09:00') || 9 * 60;
         f('end').value = toHM(Math.min(st + (+b.dataset.qdur), 23 * 60 + 59));
       };
+      const promptOf = (ask) => buildAiPrompt(item ? `[이 일정에 대해]\n- ${item.text}\n\n${ask}` : ask, date);
+      const send = $('.ai-send', m);
+      const fresh = () => { const b = $('.ai-scope-m', send); if (send.open && b.refresh) b.refresh(); };
+      f('ask').addEventListener('input', fresh);
+      send.ontoggle = () => { if ($('.ak-scope', send)) fresh(); else if (send.open) KIT().scopeUI($('.ai-scope-m', send), state, () => promptOf(f('ask').value.trim() || '(여기에 질문)')); };
       const askBtn = $('[data-act="ask"]', m);
       const label = () => { askBtn.textContent = app === 'direct' ? '⚡ 바로 물어보기' : `① ${aiName(app)} 열어서 물어보기`; };
       label();
-      for (const b of $$('[data-ex]', m)) b.onclick = () => { f('ask').value = b.dataset.ex; f('ask').focus(); };
+      for (const b of $$('[data-ex]', m)) b.onclick = () => { f('ask').value = b.dataset.ex; fresh(); f('ask').focus(); };
       for (const b of $$('[data-ai]', m)) b.onclick = () => {
         app = b.dataset.ai;
         saveMai({ app });
         for (const x of $$('[data-ai]', m)) x.classList.toggle('on', x === b);
         label();
       };
-      const showResult = (text) => {
+      const showResult = (text, direct = false) => {
         const items = parseAiAnswer(text);
         const box = $('.ai-result', m);
         if (!text.trim()) { box.innerHTML = ''; return; }
-        if (!items.length) { box.innerHTML = '<p class="ai-none">답에서 "일정: 날짜 시간 제목" 형식의 줄을 찾지 못했어요. AI에게 "형식대로 다시 써 줘"라고 해 보세요.</p>'; return; }
-        const clash = (it) => it.kind === 'event' && it.start && eventsOn(it.date).some((e) => e.start && !isMulti(e) && toMin(e.start) < toMin(it.end) && toMin(e.end || e.start) > toMin(it.start));
-        box.innerHTML = `<p class="lbl">넣을 것 ${items.length}개 (빼고 싶은 것은 체크 해제)</p>
-          ${items.map((it, i) => `<label class="ai-item ${it.kind}"><input type="checkbox" data-i="${i}" checked>
-            <span class="ai-when">${it.date ? esc(`${shortDate(it.date)} (${WD_NAMES[parseYmd(it.date).getDay()]})`) : '날짜 없음'}<small>${it.kind === 'task' ? '할 일' : it.endDate ? `~${esc(shortDate(it.endDate))}` : it.start ? `${it.start}–${it.end}` : '하루 종일'}</small></span>
-            <span class="ai-what"><b>${esc(it.title)}</b>${it.location ? `<small>📍 ${esc(it.location)}</small>` : ''}${clash(it) ? '<em>⚠ 다른 일정과 겹쳐요</em>' : ''}</span></label>`).join('')}
-          <button class="btn primary wide" data-act="add-ai">선택한 것 넣기</button>`;
-        const addBtn = $('[data-act="add-ai"]', box);
-        const sync = () => { const n = $$('input[data-i]:checked', box).length; addBtn.disabled = !n; addBtn.textContent = n ? `선택한 ${n}개 넣기` : '넣을 것을 골라 주세요'; };
-        for (const c of $$('input[data-i]', box)) c.onchange = sync;
-        sync();
-        addBtn.onclick = () => {
-          const chosen = $$('input[data-i]:checked', box).map((c) => items[+c.dataset.i]);
-          if (!chosen.length) return;
+        const said = direct ? text.split(/\r?\n/).filter((l) => !parseAiAnswer(l).length).join('\n').trim() : '';
+        if (!items.length) { box.innerHTML = direct ? `<p class="ai-said">${esc(said)}</p>` : '<p class="ai-none">답에서 "[일정] 날짜 시간 제목" 형식의 줄을 찾지 못했어요. AI에게 "형식대로 다시 써 줘"라고 해 보세요.</p>'; return; }
+        box.innerHTML = `${said ? `<p class="ai-said">${esc(said)}</p>` : ''}<div class="ai-found"></div>`;
+        KIT().review($('.ai-found', box), items, aiHost, (chosen) => {
           localStorage.removeItem(AI_PENDING);
           closeSheet();
-          mutate(`AI 제안 ${chosen.length}개를 넣었습니다`, (s) => {
-            for (const it of chosen) {
-              if (it.kind === 'task') s.tasks.push({ id: uid(), title: it.title, done: false, date: it.date, memo: '', props: {}, repeat: null });
-              else s.events.push({ id: uid(), title: it.title, date: it.date, endDate: it.endDate, start: it.start, end: it.end, location: it.location, color: COLORS[4], memo: 'AI 제안', props: {}, repeat: null, exdates: [] });
-            }
-          });
-          const first = chosen.find((it) => it.date);
+          mutate(`AI 제안 ${chosen.length}개를 넣었습니다`, (s) => KIT().add(s, chosen, uid, COLORS[4]));
+          const first = chosen.find((it) => it.date && it.kind !== 'record');
           if (first && ui.tab !== 'tasks') { setDate(first.date); render(); }
-        };
+        });
       };
       f('answer').addEventListener('input', () => showResult(f('answer').value));
+      // 돌아왔을 때 복사한 답을 저절로 읽음 (창이 열려 있어도)
+      const ans = f('answer');
+      const readBack = async () => {
+        const t = await KIT().autoClip((x) => parseAiAnswer(x).length, () => aiBack === readBack && sheetOpen && ans.isConnected && !ans.value.trim());
+        if (t) { ans.value = t; showResult(t); }
+      };
+      aiBack = back ? readBack : null;
+      if (back) readBack();
       $('[data-act="clip"]', m).onclick = async () => {
-        try { const t = await navigator.clipboard.readText(); f('answer').value = t; showResult(t); }
+        try { const t = await KIT().readClip(); f('answer').value = t; showResult(t); }
         catch (e) { f('answer').focus(); toast('입력칸을 길게 눌러 "붙여넣기" 해 주세요'); }
       };
       askBtn.onclick = async () => {
         const ask = f('ask').value.trim();
         if (!ask) { toast('무엇을 부탁할지 써 주세요'); f('ask').focus(); return; }
-        const prompt = buildAiPrompt(item ? `[이 일정에 대해]\n- ${item.text}\n\n${ask}` : ask, date);
+        const prompt = promptOf(ask);
         if (app === 'direct') {
+          aiBack = null;
           askBtn.disabled = true;
           askBtn.textContent = 'AI가 생각하는 중…';
-          try { const text = await askClaude(prompt); f('answer').value = text; $('.ai-step2', m).hidden = false; showResult(text); }
-          catch (err) { toast(err.message); }
+          try { const text = await askClaude(prompt); if (f('answer')) showResult(text, true); }
+          catch (err) {
+            const box = $('.ai-result', m);
+            if (!box) { toast(err.message); return; }
+            box.innerHTML = `<p class="ai-none">${esc(err.message)}</p><button type="button" class="btn wide" data-act="free">ChatGPT에 물어보고 답 붙여넣기</button>`;
+            $('[data-act="free"]', box).onclick = () => { box.innerHTML = ''; $('[data-ai="chatgpt"]', m).click(); askBtn.click(); };
+          }
           finally { askBtn.disabled = false; label(); }
           return;
         }
@@ -2157,15 +2141,18 @@ ${ask}
         const withQ = a[4] && encodeURIComponent(prompt).length < 7000;
         localStorage.setItem(AI_PENDING, JSON.stringify({ ask, date, app, at: Date.now() }));
         $('.ai-step2', m).hidden = false;
+        aiBack = readBack;
         window.open(withQ ? a[3] + encodeURIComponent(prompt) : a[3], '_blank');
         const copied = await Promise.race([copying, new Promise((r) => setTimeout(() => r(false), 800))]);
         toast(withQ ? `${a[1]}에 질문을 넣어 열었어요` : copied ? `질문을 복사했어요. ${a[1]}에 붙여넣어 보내세요` : `${a[1]}을(를) 열었어요`);
       };
     });
   }
+  let aiBack = null; // 답을 기다리는 창이 열려 있으면 그 칸에 읽어 넣음
   // AI 앱에 다녀오면 붙여넣기 창을 다시 열어 줌
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden || sheetOpen) return;
+    if (document.hidden) return;
+    if (sheetOpen) { if (aiBack) aiBack(); return; }
     const p = loadPending();
     if (p && p.app !== 'direct' && Date.now() - p.at < 3600 * 1000) openAiSheet(p.date);
   });
@@ -2957,7 +2944,7 @@ ${ask}
 
   /* ───────── 기록 (js/records.js) ───────── */
   const REC = RD && RD.create({
-    mobile: true, state: () => state, mutate, toast, eventsOn, render,
+    mobile: true, sendsRecords: () => !!KIT() && KIT().scope().rec, state: () => state, mutate, toast, eventsOn, render,
     open: (html, init) => openSheet(html, init),
     close: closeSheet,
     openItem(kind, id, date) {
