@@ -1709,11 +1709,11 @@
             <div class="btns"><button class="btn primary" data-act="sync-now">지금 맞추기</button><button class="btn ghost" data-act="sync-off">연결 끊기</button></div>` : `
             <p class="muted">한 번만 연결하면 어디서 고쳐도 같아져요. 무료 GitHub 비공개 저장소를 써요.</p>
             <div class="wz-steps">${['저장소 만들기', '열쇠 만들기', '붙여넣기'].map((t, i) => `<span class="${step === i + 1 ? 'on' : step > i + 1 ? 'done' : ''}">${i + 1}. ${t}</span>`).join('')}</div>
-            <div class="wz-body">${step === 1 ? `<p>① GitHub에 가입(무료)하고 <b>새 저장소</b>를 만들어요. 이름은 아무거나, <b>Private(비공개)</b>를 꼭 골라요.</p>
+            <div class="wz-body">${step === 1 ? `<p>① GitHub에 가입(무료)하고 <b>새 저장소</b>를 만들어요. 이름은 아무거나 (예: <code>my-schedule-data</code>), <b>Private(비공개)</b>를 고르고 <b>Add README</b>를 켜요. 일정만 넣는 저장소로 써요.</p>
               <a class="btn" href="https://github.com/new" target="_blank" rel="noopener">저장소 만들기 ↗</a>` : step === 2 ? `<p>② 앱이 저장소에 쓸 <b>열쇠(토큰)</b>를 만들어요.</p>
               <ol class="wz-list"><li>Repository access → <b>Only select repositories</b> → 만든 저장소</li><li>Permissions → <b>Contents</b> → <b>Read and write</b></li><li><b>Generate token</b> → <code>github_pat_…</code> 복사</li></ol>
               <a class="btn" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">열쇠 만들기 ↗</a>` : `<p>③ 저장소 주소와 열쇠를 붙여넣어요. 열쇠는 이 폰에만 저장돼요.</p>
-              <label>저장소 주소 <input name="repo" placeholder="https://github.com/아이디/schedule" value="${esc(cfg.repo || '')}" autocapitalize="off"></label>
+              <label>저장소 주소 <input name="repo" placeholder="https://github.com/아이디/my-schedule-data" value="${esc(cfg.repo || '')}" autocapitalize="off"></label>
               <label>열쇠 (토큰) <input name="token" type="password" placeholder="github_pat_…" value="" autocapitalize="off"></label>
               <button class="btn primary wide" data-act="sync-save">연결하기</button>`}</div>
             <div class="btns wz-nav">${step > 1 ? '<button class="btn ghost" data-act="prev">‹ 이전</button>' : ''}${step < 3 ? '<button class="btn" data-act="next">다음 ›</button>' : ''}</div>`}
@@ -1810,14 +1810,15 @@
       const token = f('token').value.trim();
       if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) { toast('저장소 주소를 확인해 주세요'); return; }
       if (!token) { toast('열쇠(토큰)를 붙여넣어 주세요'); return; }
-      syncCfg = { repo, branch: cfg.branch || 'data', token, path: 'schedule.json' };
+      const next = { repo, branch: cfg.branch || 'data', token, path: 'schedule.json' };
+      toast('확인 중…');
+      const my = ++syncTry; // 확인하는 사이 다시 누르면 마지막에 누른 것만 연결
+      // 비공개이고 쓸 수 있는 저장소로 확인된 뒤에만 연결 정보를 저장 (실패하면 쓰던 칸을 그대로 둠)
+      try { await S.GitHubStore(next).check(); } catch (e) { if (my === syncTry) toast(`연결 실패: ${syncErrorText(e)}`); return; }
+      if (my !== syncTry) return;
+      syncCfg = next;
       localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg));
-      setSyncStatus('확인 중…', 'busy');
-      try {
-        const info = await S.GitHubStore(syncCfg).check();
-        if (!info.private) toast('주의: 공개 저장소입니다');
-        await syncNow();
-      } catch (e) { setSyncStatus(`연결 실패: ${syncErrorText(e)}`, 'err'); }
+      await syncNow();
       render();
     });
     a('sync-now', async () => { await syncNow(); render(); });
@@ -2851,7 +2852,7 @@ ${ask}
   /* ───────── 동기화 (PC 화면과 같은 저장소·설정) ───────── */
   let syncCfg = (() => { try { return JSON.parse(localStorage.getItem(SYNC_KEY) || '{}'); } catch (e) { return {}; } })();
   const syncStatus = { text: '', kind: '' };
-  let syncing = false, syncAgain = false, syncTimer;
+  let syncing = false, syncAgain = false, syncTimer, syncTry = 0;
   function setSyncStatus(text, kind) {
     syncStatus.text = text; syncStatus.kind = kind;
     const el = $('#m-sync');

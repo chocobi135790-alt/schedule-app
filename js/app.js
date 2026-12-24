@@ -725,13 +725,13 @@
               <p>한 번만 연결하면 어디서 고쳐도 같아져요. 무료 GitHub 계정의 비공개 저장소를 써요 (다른 사람은 못 봐요).</p>
               <div class="wz-steps">${['무료 계정·저장소 만들기', '열쇠 만들기', '붙여넣고 연결'].map((t, i) => `<span class="${step === i + 1 ? 'on' : step > i + 1 ? 'done' : ''}">${i + 1}. ${t}</span>`).join('')}</div>
               <div class="wz-body">${step === 1 ? `
-                <p>① GitHub에 가입(무료)하고 <b>새 저장소</b>를 만들어요. 이름은 아무거나 (예: <code>schedule</code>), <b>Private(비공개)</b>를 꼭 골라 주세요.</p>
+                <p>① GitHub에 가입(무료)하고 <b>새 저장소</b>를 만들어요. 이름은 아무거나 (예: <code>my-schedule-data</code>), <b>Private(비공개)</b>를 고르고 <b>Add README</b>를 켜 주세요. 일정만 넣는 저장소로 써요.</p>
                 <a class="btn sm" href="https://github.com/new" target="_blank" rel="noopener">GitHub에서 저장소 만들기 ↗</a>` : step === 2 ? `
                 <p>② 이 앱이 저장소에 일정을 쓸 수 있게 <b>열쇠(토큰)</b>를 만들어요.</p>
                 <ol class="wz-list"><li>아래 버튼으로 열쇠 만드는 화면 열기</li><li>Repository access → <b>Only select repositories</b> → 방금 만든 저장소</li><li>Permissions → <b>Contents</b> → <b>Read and write</b></li><li>맨 아래 <b>Generate token</b> → 나온 <code>github_pat_…</code> 복사</li></ol>
                 <a class="btn sm" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">열쇠 만드는 화면 열기 ↗</a>` : `
                 <p>③ 저장소 주소와 열쇠를 붙여넣어요. 열쇠는 이 브라우저에만 저장돼요.</p>
-                <label class="field"><span>저장소 주소</span><input type="text" name="repo" value="${esc(c.repo || '')}" placeholder="https://github.com/아이디/schedule" spellcheck="false"></label>
+                <label class="field"><span>저장소 주소</span><input type="text" name="repo" value="${esc(c.repo || '')}" placeholder="https://github.com/아이디/my-schedule-data" spellcheck="false"></label>
                 <label class="field"><span>열쇠 (토큰)</span><input type="password" name="token" value="" placeholder="github_pat_..." autocomplete="off" spellcheck="false"></label>
                 <details class="adv"><summary>직접 설정</summary><label class="field"><span>브랜치 (보통 그대로 두세요)</span><input type="text" name="branch" value="${esc(c.branch || 'data')}" spellcheck="false"></label></details>
                 <div class="btn-row"><button class="btn sm primary" data-act="sync-save">연결하기</button><span class="sync-msg muted-s"></span></div>`}
@@ -761,20 +761,18 @@
         const f = (n) => $(`[name="${n}"]`, box);
         const repo = f('repo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/$/, '');
         const msg = $('.sync-msg', box);
-        if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) { msg.textContent = '저장소 주소를 확인해 주세요 (예: https://github.com/아이디/schedule)'; return; }
+        if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) { msg.textContent = '저장소 주소를 확인해 주세요 (예: https://github.com/아이디/my-schedule-data)'; return; }
         if (!f('token').value.trim()) { msg.textContent = '열쇠(토큰)를 붙여넣어 주세요'; return; }
-        syncCfg = { repo, branch: f('branch').value.trim() || 'data', token: f('token').value.trim(), path: 'schedule.json' };
-        localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg));
+        const cfg = { repo, branch: f('branch').value.trim() || 'data', token: f('token').value.trim(), path: 'schedule.json' };
         msg.textContent = '확인 중…';
-        try {
-          const info = await S.GitHubStore(syncCfg).check();
-          if (!info.private) toast('주의: 공개 저장소입니다. 일정이 다른 사람에게 보일 수 있습니다');
-          await syncNow();
-          draw();
-        } catch (e) {
-          setSyncStatus(`연결 실패: ${syncErrorText(e)}`, 'err');
-          msg.textContent = syncStatus.text;
-        }
+        const my = ++syncTry; // 확인하는 사이 다시 누르면 마지막에 누른 것만 연결
+        // 비공개이고 쓸 수 있는 저장소로 확인된 뒤에만 연결 정보를 저장
+        try { await S.GitHubStore(cfg).check(); } catch (e) { if (my === syncTry) msg.textContent = `연결 실패: ${syncErrorText(e)}`; return; }
+        if (my !== syncTry) return;
+        syncCfg = cfg;
+        localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg));
+        await syncNow();
+        draw();
       });
     };
     draw();
@@ -3972,7 +3970,7 @@ ${ask}
   const SYNC_KEY = 'schedule.sync';
   let syncCfg = (() => { try { return JSON.parse(localStorage.getItem(SYNC_KEY) || '{}'); } catch (e) { return {}; } })();
   const syncStatus = { text: '', kind: 'off' };
-  let syncTimer = null, syncing = false, syncAgain = false;
+  let syncTimer = null, syncing = false, syncAgain = false, syncTry = 0;
 
   function setSyncStatus(text, kind) {
     syncStatus.text = text;

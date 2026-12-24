@@ -142,21 +142,29 @@
       return res;
     }
 
-    async function ensureBranch() {
+    /** 비공개 저장소인지 확인. 공개이거나 알 수 없으면 오류 (일정이 다른 사람에게 보이지 않게) */
+    async function privateRepo() {
       const repo = await (await call(api)).json();
+      if (repo.private !== true) throw new SyncError('공개 저장소라서 동기화하지 않았어요. 비공개 저장소를 연결해 주세요', 'public');
+      return repo;
+    }
+
+    async function ensureBranch() {
+      const repo = await privateRepo();
       const ref = await (await call(`${api}/git/ref/heads/${encodeURIComponent(repo.default_branch)}`)).json();
       await call(`${api}/git/refs`, { method: 'POST', body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: ref.object.sha }) });
     }
 
     return {
-      /** 저장소 접근 확인 (권한 문제면 오류) */
+      /** 저장소 접근 확인 (공개 저장소이거나 권한 문제면 오류) */
       async check() {
-        const repo = await (await call(api)).json();
+        const repo = await privateRepo();
         if (repo.permissions && !repo.permissions.push) throw new SyncError('이 토큰으로는 저장소에 쓸 수 없습니다', 403);
         return { private: repo.private, name: repo.full_name };
       },
-      /** { sha, data } (아직 파일이 없으면 둘 다 null) */
+      /** { sha, data } (아직 파일이 없으면 둘 다 null). 공개 저장소의 일정은 받지도 않음 */
       async get() {
+        await privateRepo();
         let meta;
         try {
           meta = await (await call(`${api}/contents/${path}?ref=${encodeURIComponent(branch)}&t=${Date.now()}`)).json();
@@ -169,8 +177,9 @@
         else text = await (await call(`${api}/git/blobs/${meta.sha}`, { headers: { Accept: 'application/vnd.github.raw+json' } })).text();
         return { sha: meta.sha, data: JSON.parse(text) };
       },
-      /** 저장. 다른 기기가 먼저 저장했으면 status 409 오류 */
+      /** 저장. 다른 기기가 먼저 저장했으면 status 409 오류. 연결한 뒤에 공개로 바뀌었을 수도 있어 올릴 때마다 확인 */
       async put(data, sha) {
+        await privateRepo();
         const body = { message: `일정 동기화 ${new Date().toISOString()}`, content: toB64(JSON.stringify(data)), branch };
         if (sha) body.sha = sha;
         const send = () => call(`${api}/contents/${path}`, { method: 'PUT', body: JSON.stringify(body) });
@@ -180,6 +189,7 @@
           // 브랜치가 아직 없음 → 만들고 다시
           if (!sha && (e.status === 404 || e.status === 422) && /branch|ref/i.test(e.message)) {
             await ensureBranch();
+            await privateRepo(); // 브랜치를 만드는 사이에 공개로 바뀌었을 수도 있음
             return (await (await send()).json()).content.sha;
           }
           throw e;
