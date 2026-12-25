@@ -301,7 +301,7 @@
       for (const r of all) { const id = typeOf(s, r.type).id; count[id] = (count[id] || 0) + 1; }
       const types = [...typesOf(s), ...(count[''] ? [NO_TYPE] : [])];
       if (ui.type !== 'all' && !types.some((t) => t.id === ui.type)) ui.type = 'all';
-      const typeBtn = (id, name, icon, n) => `<span class="rc-type ${ui.type === id ? 'on' : ''}"><button type="button" data-type="${esc(id)}">${icon}<b>${esc(name)}</b><small>${n || 0}</small></button>${ui.type === id && id && id !== 'all' ? `<button type="button" class="rc-edit" data-edit="${esc(id)}" aria-label="${esc(name)} 양식 고치기" title="양식 고치기">✎</button>` : ''}</span>`;
+      const typeBtn = (id, name, icon, n) => `<span class="rc-type ${ui.type === id ? 'on' : ''}"><button type="button" data-type="${esc(id)}">${icon}<b>${esc(name)}</b><small>${n || 0}</small></button>${ui.type === id && id && id !== 'all' ? `<button type="button" class="rc-edit" data-edit="${esc(id)}" aria-label="${esc(name)} 양식 수정" title="양식 수정">✎</button>` : ''}</span>`;
       const ds = Object.entries(drafts()).sort((a, b) => b[1].at - a[1].at);
       const top = box.scrollTop, oldQ = box.querySelector('.rc-find'), focus = oldQ && document.activeElement === oldQ;
       box.innerHTML = `<div class="rc ${host.mobile ? 'rc-m' : 'rc-pc'}">

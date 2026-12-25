@@ -17,7 +17,7 @@
   const COLORS = ['#4c6ef5', '#2f9e44', '#f08c00', '#e03131', '#7048e8', '#0c8599', '#868e96'];
   const PANEL_META = {
     calendar: { name: '달력' },
-    timeline: { name: '타임라인' },
+    timeline: { name: '시간표' },
     tasks: { name: '할 일' },
   };
   const WIDTHS = [
@@ -254,7 +254,7 @@
       if (p.type === 'select' || p.type === 'multi') {
         const on = [].concat(v || []);
         return `<div class="field"><span>${esc(p.name)}</span><div class="opt-chips" data-prop="${p.id}" data-type="${p.type}">
-          ${p.options.map((o) => `<button type="button" class="ochip ${on.includes(o.id) ? 'on' : ''}" data-o="${o.id}" style="--c:${o.color}">${esc(o.label)}</button>`).join('') || '<span class="muted-s">선택지가 없습니다 (설정 → 항목)</span>'}
+          ${p.options.map((o) => `<button type="button" class="ochip ${on.includes(o.id) ? 'on' : ''}" data-o="${o.id}" style="--c:${o.color}">${esc(o.label)}</button>`).join('') || '<span class="muted-s">선택지가 없습니다 (설정 → 내 분류)</span>'}
         </div></div>`;
       }
       if (p.type === 'check') {
@@ -482,7 +482,7 @@
             else delete item.props[p.id];
           }
         });
-        $('[data-act="del"]', card).onclick = () => change(`"${state.props[i].name}" 항목을 삭제했습니다`, (s) => { s.props.splice(i, 1); });
+        $('[data-act="del"]', card).onclick = () => change(`"${state.props[i].name}" 분류를 삭제했습니다`, (s) => { s.props.splice(i, 1); });
         for (const b of $$('[data-mv]', card)) b.onclick = () => change(null, (s) => { const j = i + +b.dataset.mv; [s.props[i], s.props[j]] = [s.props[j], s.props[i]]; });
         const add = $('[data-act="addopt"]', card);
         if (add) add.onclick = () => change(null, (s) => { const p = s.props[i]; p.options.push({ id: uid(), label: '새 선택지', color: COLORS[p.options.length % COLORS.length] }); });
@@ -494,7 +494,7 @@
         }
       }
       $('[data-act="addprop"]', box).onclick = () => change(null, (s) => {
-        s.props.push({ id: uid(), name: '새 항목', type: 'select', options: [{ id: uid(), label: '선택지 1', color: COLORS[0] }] });
+        s.props.push({ id: uid(), name: '새 분류', type: 'select', options: [{ id: uid(), label: '선택지 1', color: COLORS[0] }] });
       });
     };
     draw();
@@ -504,7 +504,7 @@
   const SETTINGS_PAGES = [
     ['fav', '⭐', '자주 쓰는 것', '가장 많이 바꾸는 설정만 모았어요'],
     ['screen', '🎨', '화면', '밝기, 시간표 기간, 화면 배치'],
-    ['date', '🕒', '날짜·시간', '공휴일, 음력, 한 주의 시작, "3시"의 뜻'],
+    ['date', '🕒', '날짜·시간', '공휴일, 음력, 한 주의 시작, 오전·오후 없이 쓴 1~6시'],
     ['notify', '🔔', '알림', '일정이 시작하기 전에 알려 줘요'],
     ['props', '🏷', '내 분류', '일정·할 일에 붙이는 꼬리표예요. 예: 업무·개인, 중요도'],
     ['routines', '🗓', '하루 루틴', '자주 반복하는 하루를 저장해 두고 한 번에 넣어요'],
@@ -556,7 +556,7 @@
     ['비밀번호 잠금 로그인 계정', '로그인·잠금은 없어요. 일정은 이 컴퓨터의 브라우저에만 저장돼요'],
   ];
   function missingSetting(q) {
-    const hit = MISSING_SETTINGS.find(([w]) => w.split(' ').some((x) => x.includes(q) || q.includes(x)));
+    const hit = MISSING_SETTINGS.find(([w]) => w.toLowerCase().split(' ').some((x) => x.includes(q) || q.includes(x)));
     return hit ? hit[1] : '';
   }
 
@@ -803,17 +803,18 @@
       for (const b of $$('.set-nav [data-page]', m)) b.onclick = () => { $('.set-search', m).value = ''; show(b.dataset.page); };
       // 설정 찾기: 맞는 줄·화면을 목록으로 → 누르면 그곳으로
       $('.set-search', m).oninput = (e) => {
-        const q = e.target.value.trim().replace(/\s+/g, '');
+        const q = e.target.value.trim().replace(/\s+/g, '').toLowerCase();
+        const has = (words) => words.replace(/\s+/g, '').toLowerCase().includes(q);
         if (!q) { show($('.set-nav .on', m) ? $('.set-nav .on', m).dataset.page : 'fav'); return; }
         const hits = [];
-        if (ROW_META.resetAll.join(' ').replace(/\s+/g, '').includes(q)) hits.push(['fav', 'resetAll', '자주 쓰는 것 › 전체 설정 초기화']);
+        if (has(ROW_META.resetAll.join(' '))) hits.push(['fav', 'resetAll', '자주 쓰는 것 › 전체 설정 초기화']);
         for (const [k, ic, name] of SETTINGS_PAGES) {
           if (k === 'fav') continue;
           for (const r of PAGE_ROWS[k] || []) {
             const [label, words] = ROW_META[r];
-            if ((label + words).replace(/\s+/g, '').includes(q)) hits.push([k, r, `${name} › ${label}`]);
+            if (has(label + words)) hits.push([k, r, `${name} › ${label}`]);
           }
-          if ((name + (PAGE_WORDS[k] || '')).replace(/\s+/g, '').includes(q)) hits.push([k, '', name]);
+          if (has(name + (PAGE_WORDS[k] || ''))) hits.push([k, '', name]);
         }
         $$('.set-nav [data-page]', m).forEach((b) => b.classList.remove('on'));
         $('.set-head h2', m).innerHTML = `${icSvg('search', '#737b88')}찾은 설정`;
@@ -1314,7 +1315,7 @@
         e.preventDefault();
         endItemDrag();
         const evRaw = e.dataTransfer.getData('text/event');
-        if (evRaw) { const d = JSON.parse(evRaw); moveEventByDays(d.id, d.occ, dayDiff(d.from, ds)); return; }
+        if (evRaw) { const d = JSON.parse(evRaw); moveEventByDays(d.id, d.occ, dayDiff(d.from, ds), d.alt || e.altKey); return; }
         const id = e.dataTransfer.getData('text/task');
         if (!id) return;
         mutate(`할 일을 ${formatDateKo(ds)}로 옮겼습니다`, (s) => { const t = findTask(s, id); if (t) t.date = ds; });
@@ -1322,7 +1323,7 @@
       // 달력의 일정을 끌어 다른 날로 옮기기 (휴지통·할 일 목록에 놓으면 삭제·할 일로)
       for (const chip of $$('.cal-chip', cell)) {
         chip.ondragstart = (e) => {
-          e.dataTransfer.setData('text/event', JSON.stringify({ id: chip.dataset.id, occ: chip.dataset.occ, from: ds }));
+          e.dataTransfer.setData('text/event', JSON.stringify({ id: chip.dataset.id, occ: chip.dataset.occ, from: ds, alt: e.altKey }));
           e.dataTransfer.effectAllowed = 'move';
           startItemDrag('event');
         };
@@ -1400,10 +1401,11 @@
   }
 
   // 일정을 며칠 옮기기 (여러 날 일정은 기간 그대로, 반복 일정은 그 회차만)
-  function moveEventByDays(id, occ, delta) {
+  function moveEventByDays(id, occ, delta, copy = false) {
     const inst = instOf(id, occ);
     if (!inst || !delta) return;
     const changes = { date: shiftYmd(inst.date, delta), endDate: isMulti(inst) ? shiftYmd(inst.endDate, delta) : null };
+    if (copy) { duplicateEvent(inst, changes); return; }
     const label = `"${inst.title}"을(를) ${formatDateKo(changes.date)}로 옮겼습니다`;
     if (inst.repeat) changeOccurrence(inst, 'one', changes, `${label} (이 날만)`);
     else mutate(label, (s) => { const x = findEvent(s, id); if (x) Object.assign(x, changes); });
@@ -1573,7 +1575,7 @@
     openModal(`
       <div class="wrap-modal">
         <h3>오늘 마무리</h3>
-        <p class="muted-s wr-sub">${esc(formatDateKo(today))} · 저녁 ${h > 12 ? h - 12 : h}시에 한 번 물어봐요 <button type="button" class="link" data-wr-set>설정에서 바꾸기</button></p>
+        <p class="muted-s wr-sub">${esc(formatDateKo(today))} · ${h ? `저녁 ${h > 12 ? h - 12 : h}시에 한 번 물어봐요` : '저절로 묻지 않아요'} <button type="button" class="link" data-wr-set>설정에서 변경</button></p>
         <div class="wr-stats"><div><b>${evDone}</b><small>끝낸 일정</small></div><div class="ok"><b>${doneT.length}</b><small>끝낸 할 일</small></div><div class="left"><b>${left.length}</b><small>남은 할 일</small></div></div>
         <ul class="wr-list">
           ${doneT.map((t) => `<li class="done"><span>✓ ${esc(t.title)}</span></li>`).join('')}
@@ -1840,7 +1842,7 @@
       const totalLbl = totalMin ? `총 ${Math.floor(totalMin / 60) ? `${Math.floor(totalMin / 60)}시간` : ''}${totalMin % 60 ? ` ${totalMin % 60}분` : ''}`.trim() : '';
       const load = dayLoad(date);
       const overLbl = load && load.over >= 15 ? `<button type="button" class="tl-over ${ui.overOpen === date ? 'on' : ''}" data-act="over" title="일정 + 할 일이 남은 시간보다 많아요 (눌러서 보기)">⚠ ${overText(load.over)} 넘쳐요</button>` : '';
-      title = `<h2>${formatDateKo(date)}</h2>${rel ? `<span class="sub">${rel}</span>` : ''}${hol ? `<span class="sub hol">${esc(hol)}</span>` : ''}${totalLbl ? `<span class="tl-total" title="오늘 예정된 일정 총 시간">${totalLbl}</span>` : ''}${overLbl}`;
+      title = `<h2>${formatDateKo(date)}</h2>${rel ? `<span class="sub">${rel}</span>` : ''}${hol ? `<span class="sub hol">${esc(hol)}</span>` : ''}${totalLbl ? `<span class="tl-total" title="이날 일정 총 시간">${totalLbl}</span>` : ''}${overLbl}`;
     } else {
       const a = parseYmd(dates[0]), b = parseYmd(dates[n - 1]);
       title = `<h2>${a.getMonth() + 1}월 ${a.getDate()}일 – ${a.getMonth() === b.getMonth() ? '' : `${b.getMonth() + 1}월 `}${b.getDate()}일</h2>`;
@@ -2005,10 +2007,12 @@
           const d = JSON.parse(evRaw);
           const inst = instOf(d.id, d.occ);
           if (!inst) return;
-          if (isMulti(inst)) { moveEventByDays(d.id, d.occ, dayDiff(inst.date, ds)); return; }
+          const copy = d.alt || e.altKey;
+          if (isMulti(inst)) { moveEventByDays(d.id, d.occ, dayDiff(inst.date, ds), copy); return; }
           const st0 = minuteAt(e.clientY);
           const len = inst.start ? Math.max(toMin(inst.end) - toMin(inst.start), SNAP) : 60;
           const changes = { date: ds, start: toHM(st0), end: toHM(Math.min(st0 + len, 24 * 60 - 1)) };
+          if (copy) { duplicateEvent(inst, changes); return; }
           const label = `"${inst.title}"을(를) ${formatDateKo(ds)} ${changes.start}–${changes.end}로 옮겼습니다`;
           if (inst.repeat) changeOccurrence(inst, 'one', changes, `${label} (이 날만)`);
           else mutate(label, (st) => { const x = findEvent(st, inst.id); if (x) Object.assign(x, changes); });
@@ -2415,7 +2419,7 @@
             <input type="checkbox" ${x.done ? 'checked' : ''} aria-label="세부 항목 완료"><span>${esc(x.title)}</span></li>`).join('') : ''}`;
         }).join('') || `<li class="task-empty">${ui.taskFilter === 'day' ? '이 날짜의 할 일이 없습니다' : '할 일이 없습니다'}</li>`}
       </ul>
-      <div class="task-hint">할 일을 달력이나 타임라인으로 끌어다 놓을 수 있습니다</div>`;
+      <div class="task-hint">할 일을 달력이나 시간표로 끌어다 놓을 수 있습니다</div>`;
 
     for (const b of $$('.seg button', el)) b.onclick = () => { ui.taskFilter = b.dataset.f; render(); };
     $('[data-act="fill"]', el).onclick = startFill;
@@ -2603,7 +2607,7 @@
     box.innerHTML = `
       <button type="button" data-act="edit">편집</button>
       <button type="button" data-act="dup">복제</button>
-      <button type="button" data-act="tomorrow">내일로 옮기기</button>
+      <button type="button" data-act="tomorrow">${ev.date === todayStr() ? '내일로' : '다음 날로'} 옮기기</button>
       <button type="button" data-act="ai">AI에게 물어보기</button>
       <div class="ctx-sep"></div>
       <div class="ctx-colors">${COLORS.map((c) => `<button type="button" data-c="${c}" style="--c:${c}" aria-label="색 선택"></button>`).join('')}</div>
@@ -2647,7 +2651,7 @@
       chips.push(chip('time', 'clock', '#f08c00', r.start ? `${r.start}–${r.end}` : '종일', '시간'));
       if (r.ambiguousHour && r.start) {
         const isPm = toMin(r.start) >= 12 * 60;
-        chips.push(`<button type="button" class="qp-flip${r.hourGuessed ? ' guessed' : ''}" id="qp-flip" title="오전/오후 변경">${r.hourGuessed ? `${isPm ? '오후' : '오전'}로 봤어요 ⇄` : isPm ? '오후 ⇄ 오전' : '오전 ⇄ 오후'}</button>`);
+        chips.push(`<button type="button" class="qp-flip${r.hourGuessed ? ' guessed' : ''}" id="qp-flip" title="오전/오후 변경">${r.hourGuessed ? `${isPm ? '오후로' : '오전으로'} 봤어요 ⇄` : isPm ? '오후 ⇄ 오전' : '오전 ⇄ 오후'}</button>`);
       }
     }
     if (r.location) chips.push(chip('location', 'pin', '#fa5252', esc(r.location), '장소'));
@@ -3153,7 +3157,7 @@
       <div class="modal-actions">
         <button class="btn" data-act="new">+ 이 날 새 일정</button>
         <span class="spacer"></span>
-        <button class="btn" data-act="go">타임라인에서 보기</button>
+        <button class="btn" data-act="go">시간표에서 보기</button>
         <button class="btn primary" data-act="close">닫기</button>
       </div>`, (m) => {
       for (const b of $$('[data-i]', m)) b.onclick = () => { closeModal(); openEventModal(evs[+b.dataset.i]); };
@@ -3398,7 +3402,7 @@
       { label: '하루 마무리 열기 (남은 할 일 정리 · 오늘 한 줄)', run: () => openWrap() },
       { label: `집중 타이머 시작 (${state.settings.focusMins || 25}분 · 뽀모도로)`, run: () => startFocus(null, null) },
       { label: '설정: 공휴일·음력·주 시작', run: () => openSettings('date') },
-      ...[[1, '하루'], [3, '3일'], [7, '주간']].map(([v, l]) => ({ label: `타임라인 ${l} 보기`, run: () => setTimelineDays(v) })),
+      ...[[1, '하루'], [3, '3일'], [7, '주간']].map(([v, l]) => ({ label: `시간표 ${l} 보기`, run: () => setTimelineDays(v) })),
       { label: '하루 루틴 열기', run: openTemplates },
       { label: '기간 고르기·만들기 (하루·3일·주·평일…)', run: () => openRanges() },
       ...allRanges().map((r) => ({ label: `기간: ${r.name}`, hint: rangeDesc(r), run: () => setRange(r.id) })),

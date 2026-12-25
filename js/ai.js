@@ -125,7 +125,7 @@
   }
 
   function errorText(err) {
-    if (Anthropic && err instanceof Anthropic.AuthenticationError) return 'API 키가 올바르지 않습니다. 설정 → AI 연결에서 확인해 주세요.';
+    if (Anthropic && err instanceof Anthropic.AuthenticationError) return 'API 키가 올바르지 않습니다. 설정 → AI에서 확인해 주세요.';
     if (Anthropic && err instanceof Anthropic.PermissionDeniedError) return '이 API 키로는 이 모델을 쓸 권한이 없습니다.';
     if (Anthropic && err instanceof Anthropic.RateLimitError) return '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.';
     if (Anthropic && err instanceof Anthropic.BadRequestError) return `요청 오류: ${err.message}`;

@@ -772,7 +772,7 @@ kbd {
 .drop-zone.over .dz-sub { color: #fff; }
 body.drag-event .panel-tasks { position: relative; outline: 2px dashed #2f9e44; outline-offset: -2px; }
 body.drag-event .panel-tasks::after {
-  content: '여기에 놓으면 할 일로 바꾸기'; position: absolute; inset: 0; pointer-events: none;
+  content: '여기에 놓으면 할 일로 변경'; position: absolute; inset: 0; pointer-events: none;
   display: grid; place-items: center; font-size: 13px; font-weight: 600; color: #2f9e44;
   background: color-mix(in srgb, color-mix(in srgb, #2f9e44 10%, var(--panel)) 82%, transparent);
 }

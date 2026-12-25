@@ -28,8 +28,8 @@
   const MRANGE_KEY = 'schedule.mrange';
   // 설정 찾기에서 하나도 안 걸릴 때: PC에만 있는 것 / 아직 없는 것
   const MISSING_SETTINGS = [
-    ['알림 미리 알람', '일정 알림은 PC 설정 › 알림에 있어요 (폰은 브라우저라 알림이 잘 안 와요)'],
-    ['태그 분류 꼬리표 중요도 우선순위 카테고리', '내 분류(태그·중요도)는 PC 설정 › 🏷 내 분류에서 만들어요. 만든 분류는 폰에도 같이 보여요'],
+    ['알림 미리 알람', '일정 알림은 PC 설정 › 알림에 있어요 (폰에는 아직 없어요)'],
+    ['태그 분류 꼬리표 중요도 우선순위 카테고리', '내 분류(태그·중요도)는 PC 설정 › 🏷 내 분류에서 만들어요. 폰에는 아직 안 보여요'],
     ['배치 패널 화면배치', '화면 배치는 PC에만 있어요 (폰은 한 줄 화면이에요)'],
     ['ics 아웃룩 구글캘린더 가져오기', '다른 캘린더와 주고받기(.ics)는 PC 설정 › 저장·같이 쓰기에 있어요'],
     ['글자 글씨 폰트 크게 확대', '글자 크기 설정은 아직 없어요. 두 손가락으로 벌리거나 폰 설정의 글자 크기를 써 주세요'],
@@ -38,7 +38,8 @@
     ['비밀번호 잠금 로그인 계정', '로그인·잠금은 없어요. 일정은 이 폰의 브라우저에만 저장돼요'],
   ];
   function missingSetting(q) {
-    const hit = MISSING_SETTINGS.find(([w]) => w.split(' ').some((x) => x.includes(q) || q.includes(x)));
+    q = q.toLowerCase();
+    const hit = MISSING_SETTINGS.find(([w]) => w.toLowerCase().split(' ').some((x) => x.includes(q) || q.includes(x)));
     return hit ? hit[1] : '';
   } // 오늘 화면 기간 (이 폰에서 마지막에 본 것)
   const MODES = [['time', '시간 정하기'], ['allday', '하루 종일'], ['multi', '며칠 동안']];
@@ -480,10 +481,10 @@
   /* ───────── 사용법 (누르기·끌기 · AI) — 쓰는 법은 입력칸 미리보기가 보여 줌 ───────── */
   function openHelpSheet(tab = 'touch') {
     const ic = (name, color) => `<svg class="ic ic-p ic-duo" style="--p:${color}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
-    const TOUCH = [['tap', '#4c6ef5', '빈 시간 누르기', '그 시간에 새 일정'], ['move', '#228be6', '일정 꾹 눌러 끌기', '다른 시간 · 위 주간 칸의 다른 날로'], ['totop', '#12b886', '끌어서 위 칸에 놓기', '시간만 빼기'],
+    const TOUCH = [['tap', '#4c6ef5', '빈 시간 두 번 누르기', '그 시간에 새 일정'], ['move', '#228be6', '일정 꾹 눌러 끌기', '다른 시간 · 위 주간 칸의 다른 날로'], ['totop', '#12b886', '끌어서 위 칸에 놓기', '시간만 빼기'],
       ['x', '#fa5252', '끌어서 아래 ✕에 놓기', '지우기 (더보기에서 되살리기)'], ['ai', '#7950f2', '끌어서 ✨ 칸에 놓기', 'AI에게 이 일정 물어보기'], ['swipe', '#e69500', '주간 칸을 옆으로 밀기', '지난주 · 다음 주'],
       ['home', '#37b24d', '아래 "오늘" 탭 한 번 더', '처음 화면으로 (오늘 · 지금 시각)']];
-    const AI = [['＋ → ✨ AI에게', '부탁을 쓰면 고른 AI가 열려요 (무료)'], ['답 복사 → 붙여넣기', '"일정:" 줄을 찾아 골라 넣어요'], ['일정을 ✨에 놓기', '길·주차·준비물 같은 질문 버튼']];
+    const AI = [['＋ → ✨ AI에게', '부탁을 쓰면 고른 AI가 열려요 (무료)'], ['답 복사 → 붙여넣기', '"[일정]" 줄을 찾아 골라 넣어요'], ['일정을 ✨에 놓기', '길·주차·준비물 같은 질문 버튼']];
     openSheet(`<h3 class="sh-title">사용법</h3>
       <div class="seg hp-seg"><button data-tab="touch">${ic('hand', 'currentColor')}누르기·끌기</button><button data-tab="ai">${ic('ai', 'currentColor')}AI</button></div>
       <section data-pane="touch">${TOUCH.map(([i, c, a, b]) => `<div class="hp-row"><i class="hp-ic">${ic(i, c)}</i><span><b>${a}</b><small>${b}</small></span></div>`).join('')}</section>
@@ -724,14 +725,14 @@
     openSheet(`<h2 class="wr-h">오늘 마무리</h2>
       <p class="muted wr-sub">일정 ${evDone}개 끝 · 할 일 ${left.length}개 남음</p>
       <div class="wr-list">${left.map((t) => `<div class="wr-row" data-wr="${t.id}"><span class="wr-t">${esc(t.title)}${t.date < today ? ` <small>${esc(whenText(t.date).split(' · ')[0])}부터</small>` : ''}</span>
-        <span class="wr-btns"><button class="btn" data-c="tmr">내일로</button><label class="btn wr-dbtn" data-c="date"><span>날짜</span><input type="date" class="wr-date" aria-label="옮길 날짜"></label></span></div>`).join('')}</div>
+        <span class="wr-btns"><button class="btn" data-c="tmr">내일로</button><label class="btn wr-dbtn" data-c="date"><span>날짜</span><input type="date" class="wr-date" aria-label="옮길 날짜"></label><button class="btn" data-c="none" aria-label="날짜 빼기">빼기</button></span></div>`).join('')}</div>
       <label class="wr-note">오늘 한 줄 <input name="note" maxlength="200" placeholder="오늘 어땠나요?" value="${esc(note ? note.text : '')}"></label>
       <button class="btn primary wide" data-act="finish">마무리하고 내일 보기 →</button>${RD ? '<button class="btn wide" data-act="write">마무리하고 기록 쓰기</button>' : ''}
       <p class="muted wr-next">${first ? `내일 첫 일정 ${esc(first.start)} ${esc(first.title)}` : '내일은 아직 일정이 없어요'} · <button class="link" data-close>나중에</button></p>`, (m) => {
       const paint = () => {
         for (const r of $$('[data-wr]', m)) {
           const c = pick[r.dataset.wr] || '';
-          $('[data-c="tmr"]', r).classList.toggle('primary', c === 'tmr');
+          for (const k of ['tmr', 'none']) $(`[data-c="${k}"]`, r).classList.toggle('primary', c === k);
           const db = $('[data-c="date"]', r);
           db.classList.toggle('primary', c.startsWith('date:'));
           $('span', db).textContent = c.startsWith('date:') ? whenText(c.slice(5)).split(' · ')[0] : '날짜';
@@ -740,7 +741,7 @@
       };
       for (const r of $$('[data-wr]', m)) {
         const id = r.dataset.wr;
-        $('[data-c="tmr"]', r).onclick = () => { pick[id] = pick[id] === 'tmr' ? '' : 'tmr'; paint(); };
+        for (const k of ['tmr', 'none']) $(`[data-c="${k}"]`, r).onclick = () => { pick[id] = pick[id] === k ? '' : k; paint(); };
         $('.wr-date', r).onchange = (e) => { if (e.target.value) pick[id] = `date:${e.target.value}`; paint(); };
       }
       paint();
@@ -1029,7 +1030,7 @@
         ${allday.length ? `<div class="d-allday">${allday.map(({ e, d }) => `<button class="ad-chip" data-id="${e.id}" data-date="${d}" style="--c:${e.color || COLORS[0]}">${multi ? `<em>${parseYmd(d).getDate()}일</em> ` : ''}${isMulti(e) && e.date < d ? '← ' : ''}${esc(e.title)}${isMulti(e) && e.endDate > d ? ' →' : ''}</button>`).join('')}</div>` : ''}
         ${!multi && noteOf(ds) ? `<p class="m-note">“${esc(noteOf(ds).text)}”</p>` : ''}
         ${hint ? '<div class="coach">👆 일정을 <b>꾹 눌러 끌면</b> 시간을 옮겨요. 위 칸에 놓으면 시간만 빠지고, ✕에 놓으면 삭제돼요 <button data-coach-ok>알겠어요</button></div>' : ''}
-        ${!evsAll.length ? `<p class="d-empty">위 칸에 날짜·시간을 말하듯 쓰면 바로 들어가요. 아래 빈 시간을 눌러도 돼요${!state.events.length && !state.tasks.length ? '<br><button class="link" data-goto-more>PC 일정 가져오기 ›</button>' : ''}</p>` : ''}
+        ${!evsAll.length ? `<p class="d-empty">위 칸에 날짜·시간을 말하듯 쓰면 바로 들어가요. 아래 빈 시간을 두 번 눌러도 돼요${!state.events.length && !state.tasks.length ? '<br><button class="link" data-goto-more>PC 일정 가져오기 ›</button>' : ''}</p>` : ''}
         ${dheads}
       </div>
       <div class="d-grid" style="height:${24 * HOUR}px">${hours}<div class="d-cols ${multi ? 'multi' : ''}" style="--n:${dates.length}">${colsHtml}</div></div>`;
@@ -1374,8 +1375,16 @@
       }));
     }
     for (const r of $$('[data-task]', main)) {
-      $('.chk', r).onclick = () => { const t = findTask(state, r.dataset.task); if (t) toggleTask(t.id, !t.done); };
-      $('.ag-title', r).onclick = () => { const t = findTask(state, r.dataset.task); if (t) openTaskSheet(t); };
+      $('.chk', r).onclick = () => { if (suppressClick) return; const t = findTask(state, r.dataset.task); if (t) toggleTask(t.id, !t.done); };
+      $('.ag-title', r).onclick = () => { if (suppressClick) return; const t = findTask(state, r.dataset.task); if (t) openTaskSheet(t); };
+      // 할 일도 꾹 눌러 달력의 다른 날짜로
+      const t = findTask(state, r.dataset.task);
+      if (t) pressDrag(r, () => ({
+        title: t.title, color: '#2f9e44', el: r,
+        onDrop: (to) => { if (to.date !== t.date) mutate(`"${t.title}" → ${relKo(to.date) || shortDate(to.date)}`, (s) => { const x = findTask(s, t.id); if (x) x.date = to.date; }); },
+        cancelLabel: '놓으면 삭제',
+        onCancel: () => mutate(`할 일 "${t.title}" 삭제`, (s) => { s.tasks = s.tasks.filter((x) => x.id !== t.id); }),
+      }));
     }
   }
   function bindMonthBar() {
@@ -1650,8 +1659,8 @@
     const step = ui.syncStep || 1;
     main.innerHTML = `
       <div class="mo-search"><input type="search" name="find" placeholder="설정 찾기 (예: 음력, 백업, 다크)" value="${esc(ui.findSet || '')}"><p class="mo-nohit" hidden></p></div>
-      <section class="mo-card" data-words="사용법 도움말 쓰는 법 끄는 법">
-        ${sRow('help', '<svg class="ic ic-p ic-duo" style="--p:#4c6ef5" aria-hidden="true"><use href="#i-help"/></svg>사용법', '쓰는 법 · 꾹 눌러 끄는 법 · AI', '<button class="btn sm" data-act="help">열기</button>')}
+      <section class="mo-card" data-words="사용법 도움말 누르는 법 끄는 법">
+        ${sRow('help', '<svg class="ic ic-p ic-duo" style="--p:#4c6ef5" aria-hidden="true"><use href="#i-help"/></svg>사용법', '누르는 법 · 꾹 눌러 끄는 법 · AI', '<button class="btn sm" data-act="help">열기</button>')}
       </section>
       <section class="mo-card" data-words="AI 인공지능 ChatGPT Gemini Claude 키 무료">
         <h3><svg class="ic ic-p ic-duo" style="--p:#7950f2" aria-hidden="true"><use href="#i-ai"/></svg>AI 도우미</h3>
@@ -2302,7 +2311,7 @@ ${KIT().FORMAT(state)}
         if (!isNew) return;
         const v = f('title').value.trim();
         if (!v) return;
-        const r = P.parse(v, { baseDate: f('date').value || ui.date, smallHourPm: state.settings.smallHour !== 'am' });
+        const r = P.parse(v, { baseDate: f('date').value || ui.date, smallHourPm: state.settings.smallHour !== 'am', defaultMinutes: newDur() });
         if (!(r.hasDate || r.hasTime || r.location || r.repeat || r.endDate) || !r.title) return;
         const got = [];
         f('title').value = r.title;
@@ -2310,7 +2319,7 @@ ${KIT().FORMAT(state)}
         if (r.endDate) { f('endDate').value = r.endDate; setMode('multi'); got.push(`~${shortDate(r.endDate)}`); }
         if (r.start) {
           if (mode === 'multi') f('multiTime').checked = true; else mode = 'time';
-          f('start').value = r.start; f('end').value = r.end || toHM(Math.min(toMin(r.start) + 60, 23 * 60 + 59));
+          f('start').value = r.start; f('end').value = r.end || toHM(Math.min(toMin(r.start) + newDur(), 23 * 60 + 59));
           refresh();
           got.push(`${f('start').value}–${f('end').value}`);
         }
@@ -2458,7 +2467,7 @@ ${KIT().FORMAT(state)}
       chips.push(`<span class="${hc('time')}">${r.start ? `${r.start}–${r.end}` : '하루 종일'}${r.start ? ign('time') : ''}</span>`);
       if (r.ambiguousHour && r.start) {
         const isPm = toMin(r.start) >= 12 * 60;
-        chips.push(`<button type="button" class="qp-flip${r.hourGuessed ? ' guessed' : ''}" data-qflip>${r.hourGuessed ? `${isPm ? '오후' : '오전'}로 봤어요 ⇄` : isPm ? '오후 ⇄ 오전' : '오전 ⇄ 오후'}</button>`);
+        chips.push(`<button type="button" class="qp-flip${r.hourGuessed ? ' guessed' : ''}" data-qflip>${r.hourGuessed ? `${isPm ? '오후로' : '오전으로'} 봤어요 ⇄` : isPm ? '오후 ⇄ 오전' : '오전 ⇄ 오후'}</button>`);
       }
     }
     if (r.location) chips.push(`<span class="qpc hit">@${esc(r.location)}${ign('location')}</span>`);
