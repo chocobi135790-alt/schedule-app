@@ -411,7 +411,6 @@ body { position: fixed; inset: 0; }
 .ag-date small { flex-basis: 100%; font-size: 12px; color: var(--muted); }
 .ag-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
 .ag-btn { height: 44px; border-radius: 12px; background: var(--panel); font-weight: 700; font-size: 14px; box-shadow: 0 0 0 1px var(--line) inset; }
-.ag-btn.primary { background: var(--accent-fill, var(--accent)); color: #fff; box-shadow: none; }
 .ag-time { width: 64px; display: grid; gap: 1px; }
 .ag-time b { font-size: 15px; color: var(--text); font-weight: 700; }
 .ag-time small { font-size: 12px; color: var(--muted); }

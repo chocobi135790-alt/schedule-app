@@ -199,6 +199,28 @@
     };
   }
 
+  /**
+   * 루틴을 고치는 동안 다른 기기에서도 그 루틴을 고쳤을 때: 지금 것(now)에 내가 바꾼 것만 얹음
+   * mine: { name, items, from } from[i] = 고치기 전(base) 몇 번째 일정이었는지, 새로 넣은 것은 -1
+   */
+  function mergeRoutine(base, mine, now) {
+    const name = mine.name !== base.name ? mine.name : now.name;
+    const eq = (x, y) => canon(x) === canon(y);
+    if (eq(now.items, base.items)) return { name, items: mine.items.slice() };
+    // 고치기 전 일정이 지금 어느 자리에 있는지 먼저 모두 정해 둠 (고치면서 찾으면 방금 고친 것을 또 고칠 수 있음)
+    const used = new Set();
+    const spot = base.items.map((b) => { const at = now.items.findIndex((x, j) => !used.has(j) && eq(x, b)); if (at >= 0) used.add(at); return at; });
+    const items = now.items.slice(), more = [];
+    base.items.forEach((b, i) => {
+      const k = mine.from.indexOf(i), m = k < 0 ? null : mine.items[k];
+      if (m && eq(m, b)) return; // 내가 안 바꾼 것은 지금 것 그대로
+      if (spot[i] >= 0) items[spot[i]] = m; // null = 뺀 것
+      else if (m && !now.items.some((x, j) => !used.has(j) && eq(x, m))) more.push(m); // 둘 다 고쳤으면 둘 다 남김
+    });
+    mine.from.forEach((i, k) => { if (i < 0) more.push(mine.items[k]); });
+    return { name, items: [...items.filter(Boolean), ...more] };
+  }
+
   /** 담긴 내용이 같은지 (저장 시각 제외). 일정·할 일·기록·휴지통은 순서가 뜻이 없어 순서만 다르면 같은 것 */
   function sameData(a, b) {
     const by = (list, key) => (Array.isArray(list) ? list : []).slice().sort((x, y) => { const p = key(x), q = key(y); return p < q ? -1 : p > q ? 1 : 0; });
@@ -519,5 +541,5 @@
     };
   }
 
-  return { TRASH_KEYS, clean, stamp, removedItems, trimTrash, merge, payload, sameData, undoLog, GitHubStore, SyncError, toB64, fromB64 };
+  return { TRASH_KEYS, clean, stamp, removedItems, trimTrash, merge, mergeRoutine, payload, sameData, undoLog, GitHubStore, SyncError, toB64, fromB64 };
 });

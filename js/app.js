@@ -320,18 +320,32 @@
       <p class="rt-list">${items.slice().sort((a, b) => toMin(a.start) - toMin(b.start)).map((i) => `<span><i style="--c:${i.color || COLORS[0]}"></i>${esc(i.start)} ${esc(i.title)}</span>`).join('')}</p>`;
   }
 
+  // 루틴을 고치다 "저장"을 안 누르고 창을 닫거나 다른 곳으로 가면, 고친 것을 저장하고 나감 ("취소"만 버림)
+  let leaveEdit = null;
+  function flushEdit() { const f = leaveEdit; leaveEdit = null; if (f) f(); }
   function templatesUI(box, onDone) {
     let mode = null; // { kind: 'apply' | 'edit', id }
+    let readDraft = () => {}; // 화면의 칸을 임시본으로
+    const startEdit = (id) => {
+      const t = state.templates.find((x) => x.id === id);
+      if (!t) { mode = null; toast('다른 기기에서 지운 루틴이에요'); return; }
+      const base = JSON.parse(JSON.stringify({ name: t.name, items: t.items }));
+      mode = { kind: 'edit', id, base, name: base.name, items: base.items.slice(), from: base.items.map((_, i) => i) };
+    };
     const shortD = (ds) => { const d = parseYmd(ds); return `${d.getMonth() + 1}월 ${d.getDate()}일`; };
     const overlapsOf = (t, date) => {
       const ex = timedOn(date);
       return t.items.map((it) => ex.filter((e) => toMin(e.start) < toMin(it.end || it.start) && toMin(it.start) < toMin(e.end || e.start)));
     };
     const draw = () => {
+      leaveEdit = null; readDraft = () => {};
       const date = ui.selectedDate;
+      // 고치는 사이 다른 기기에서 지운 루틴도, 고치던 것이 안 사라지게 계속 보임
+      const tpls = state.templates.slice();
+      if (mode && mode.kind === 'edit' && !tpls.some((t) => t.id === mode.id)) tpls.push({ id: mode.id, name: mode.base.name, items: mode.base.items });
       box.innerHTML = `
-        ${state.templates.length && box.classList.contains('tpl-box') ? '<p class="rt-intro">자주 반복하는 하루를 저장해 두고, 다른 날에 한 번에 넣어요.</p>' : ''}
-        ${state.templates.map((t) => {
+        ${tpls.length && box.classList.contains('tpl-box') ? '<p class="rt-intro">자주 반복하는 하루를 저장해 두고, 다른 날에 한 번에 넣어요.</p>' : ''}
+        ${tpls.map((t) => {
           const open = mode && mode.id === t.id ? mode.kind : '';
           let extra = '';
           if (open === 'apply') {
@@ -345,8 +359,8 @@
             </div>`;
           } else if (open === 'edit') {
             extra = `<div class="rt-pop">
-              <label class="field"><span>루틴 이름</span><input type="text" name="rname" value="${esc(t.name)}"></label>
-              <div class="rt-items">${t.items.map((it, i) => `<div class="rt-item" data-i="${i}">
+              <label class="field"><span>루틴 이름</span><input type="text" name="rname" value="${esc(mode.name)}"></label>
+              <div class="rt-items">${mode.items.map((it, i) => `<div class="rt-item" data-i="${i}">
                 <input type="time" name="s" value="${esc(it.start)}" aria-label="시작"><span>–</span><input type="time" name="e" value="${esc(it.end)}" aria-label="끝">
                 <input type="text" name="t" value="${esc(it.title)}" aria-label="제목"><button class="ox" data-act="rm" title="빼기" aria-label="빼기">×</button></div>`).join('')}</div>
               <button class="btn sm ghost" data-act="add-item">＋ 일정 하나 더</button>
@@ -358,11 +372,11 @@
               <button class="btn sm primary" data-act="apply" title="${shortD(date)}에 넣기">넣기</button>
               <button class="btn sm" data-act="edit">수정</button>
               <button class="btn sm ghost danger" data-act="del">삭제</button></div>
-            ${routineBar(t.items)}
+            ${routineBar(open === 'edit' ? mode.items : t.items)}
             ${extra}
           </div>`;
         }).join('')}
-        ${state.templates.length ? `<div class="rt-new">
+        ${tpls.length ? `<div class="rt-new">
           <button class="btn sm" data-act="save-day">＋ ${shortD(date)} 시간표를 루틴으로 저장</button>
           <button class="btn sm" data-act="blank">＋ 빈 루틴 만들기</button>
         </div>` : `<div class="rt-empty">
@@ -373,10 +387,10 @@
 
       for (const card of $$('.rt-card', box)) {
         const id = card.dataset.id;
-        const t = state.templates.find((x) => x.id === id);
-        $('[data-act="apply"]', card).onclick = () => { mode = { kind: 'apply', id }; draw(); };
-        $('[data-act="edit"]', card).onclick = () => { mode = { kind: 'edit', id }; draw(); };
-        $('[data-act="del"]', card).onclick = () => { mutate(`"${t.name}" 루틴을 삭제했습니다`, (s) => { s.templates = s.templates.filter((x) => x.id !== id); }); mode = null; draw(); };
+        const t = tpls.find((x) => x.id === id);
+        $('[data-act="apply"]', card).onclick = () => { flushEdit(); mode = { kind: 'apply', id }; draw(); };
+        $('[data-act="edit"]', card).onclick = () => { flushEdit(); startEdit(id); draw(); };
+        $('[data-act="del"]', card).onclick = () => { readDraft(); mutate(`"${t.name}" 루틴을 삭제했습니다`, (s) => { s.templates = s.templates.filter((x) => x.id !== id); }); if (mode && mode.id === id) mode = null; draw(); };
         const cancel = $('[data-act="cancel"]', card);
         if (cancel) cancel.onclick = () => { mode = null; draw(); };
         const doApply = $('[data-act="do-apply"]', card);
@@ -388,44 +402,64 @@
           mode = null;
           if (onDone) onDone(); else draw();
         };
-        const readItems = () => $$('.rt-item', card).map((row) => {
-          const i = +row.dataset.i;
-          const base = t.items[i] || { color: COLORS[(i + 1) % COLORS.length], location: '', memo: '', props: {} };
-          const s0 = $('[name="s"]', row).value || '09:00';
-          let e0 = $('[name="e"]', row).value || '';
-          if (!e0 || toMin(e0) <= toMin(s0)) e0 = toHM(Math.min(toMin(s0) + 60, 24 * 60 - 1));
-          return Object.assign({}, base, { start: s0, end: e0, title: $('[name="t"]', row).value.trim() || '일정' });
-        });
+        // 고치는 중인 것은 mode 안에만 있고, 저장하거나 창을 떠날 때 내가 바꾼 것만 합침
+        const d = mode && mode.id === id && mode.kind === 'edit' ? mode : null;
+        if (d) {
+          const boxes = $$('.rt-pop input', card);
+          for (const x of boxes) x.shown = x.value; // 손댄 칸만 읽으려고 처음 모습을 적어 둠
+          const touched = (x) => x.value !== x.shown;
+          readDraft = () => {
+            const nm = $('[name="rname"]', card);
+            if (touched(nm)) d.name = nm.value.trim() || d.base.name;
+            $$('.rt-item', card).forEach((row, i) => {
+              const s = $('[name="s"]', row), e = $('[name="e"]', row), tt = $('[name="t"]', row), ch = {};
+              if (touched(s) || touched(e)) {
+                ch.start = s.value || '09:00';
+                ch.end = e.value && toMin(e.value) > toMin(ch.start) ? e.value : toHM(Math.min(toMin(ch.start) + 60, 24 * 60 - 1));
+              }
+              if (touched(tt)) ch.title = tt.value.trim() || '일정';
+              if (Object.keys(ch).length) d.items[i] = Object.assign({}, d.items[i], ch);
+            });
+            for (const x of boxes) x.shown = x.value;
+          };
+        }
+        const keepEdit = () => {
+          readDraft();
+          mutate(`"${d.name}" 루틴을 고쳤습니다`, (s) => {
+            const x = s.templates.find((y) => y.id === id);
+            const r = x && S.mergeRoutine ? S.mergeRoutine(d.base, d, x) : { name: d.name, items: d.items };
+            r.items = r.items.slice().sort((p, q) => toMin(p.start) - toMin(q.start));
+            if (x) Object.assign(x, r); else s.templates.push(Object.assign({ id }, r)); // 그사이 다른 기기에서 지웠으면 다시 넣음
+          });
+        };
+        if (d) leaveEdit = () => { readDraft(); if (d.name !== d.base.name || JSON.stringify(d.items) !== JSON.stringify(d.base.items)) keepEdit(); };
         const addItem = $('[data-act="add-item"]', card);
         if (addItem) addItem.onclick = () => {
-          const items = readItems();
-          const last = items[items.length - 1];
-          const st0 = last ? Math.min(toMin(last.end), 23 * 60) : 9 * 60;
-          mutate(null, (s) => { const x = s.templates.find((y) => y.id === id); x.items = items.concat([{ title: '새 일정', start: toHM(st0), end: toHM(Math.min(st0 + 60, 24 * 60 - 1)), color: COLORS[items.length % COLORS.length], location: '', memo: '', props: {} }]); });
+          readDraft();
+          const last = d.items[d.items.length - 1];
+          const st0 = last ? Math.min(toMin(last.end || last.start), 23 * 60) : 9 * 60;
+          d.items.push({ title: '새 일정', start: toHM(st0), end: toHM(Math.min(st0 + 60, 24 * 60 - 1)), color: COLORS[d.items.length % COLORS.length], location: '', memo: '', props: {} });
+          d.from.push(-1);
           draw();
         };
         for (const rm of $$('[data-act="rm"]', card)) rm.onclick = () => {
           const i = +rm.closest('.rt-item').dataset.i;
-          const items = readItems().filter((_, j) => j !== i);
-          mutate(null, (s) => { const x = s.templates.find((y) => y.id === id); x.items = items; });
+          readDraft();
+          d.items.splice(i, 1); d.from.splice(i, 1);
           draw();
         };
         const saveEdit = $('[data-act="save-edit"]', card);
-        if (saveEdit) saveEdit.onclick = () => {
-          const items = readItems().sort((a, b) => toMin(a.start) - toMin(b.start));
-          const name = $('[name="rname"]', card).value.trim() || t.name;
-          mutate(`"${name}" 루틴을 고쳤습니다`, (s) => { const x = s.templates.find((y) => y.id === id); x.items = items; x.name = name; });
-          mode = null; draw();
-        };
+        if (saveEdit) saveEdit.onclick = () => { keepEdit(); mode = null; draw(); };
       }
       $('[data-act="save-day"]', box).onclick = () => {
         const id = saveDayAsTemplate(ui.selectedDate, `${shortD(ui.selectedDate)} 루틴`);
-        if (id) { mode = { kind: 'edit', id }; draw(); }
+        if (id) { flushEdit(); startEdit(id); draw(); }
       };
       $('[data-act="blank"]', box).onclick = () => {
+        flushEdit();
         const id = uid();
         mutate('새 루틴을 만들었습니다', (s) => s.templates.push({ id, name: '새 루틴', items: [{ title: '아침 운동', start: '07:00', end: '08:00', color: COLORS[1], location: '', memo: '', props: {} }] }));
-        mode = { kind: 'edit', id }; draw();
+        startEdit(id); draw();
       };
     };
     draw();
@@ -790,6 +824,7 @@
       m.classList.add('wide', 'settings-modal');
       const body = $('.set-body', m);
       const show = (k, flashRow) => {
+        flushEdit();
         const page = SETTINGS_PAGES.find((p) => p[0] === k);
         $$('.set-nav [data-page]', m).forEach((b) => b.classList.toggle('on', b.dataset.page === k));
         $('.set-head h2', m).innerHTML = `${icSvg(...PAGE_IC[k])}${esc(page[2])}`;
@@ -803,6 +838,7 @@
       for (const b of $$('.set-nav [data-page]', m)) b.onclick = () => { $('.set-search', m).value = ''; show(b.dataset.page); };
       // 설정 찾기: 맞는 줄·화면을 목록으로 → 누르면 그곳으로
       $('.set-search', m).oninput = (e) => {
+        flushEdit();
         const q = e.target.value.trim().replace(/\s+/g, '').toLowerCase();
         const has = (words) => words.replace(/\s+/g, '').toLowerCase().includes(q);
         if (!q) { show($('.set-nav .on', m) ? $('.set-nav .on', m).dataset.page : 'fav'); return; }
@@ -2248,8 +2284,10 @@
       // 삭제 칸 · 할 일 목록
       const tp = $('.panel-tasks');
       const aiD = $('#ai-drawer');
-      const toAi = !!(aiD && !aiD.hidden && inRect(aiD, x, y));
+      const aiB = $('#btn-ai'), onAiB = inRect(aiB, x, y);
+      const toAi = onAiB || !!(aiD && !aiD.hidden && inRect(aiD, x, y));
       if (aiD) aiD.classList.toggle('drop-over', toAi);
+      aiB.classList.toggle('drop-over', onAiB);
       if (toAi) { drop = 'ai'; setEdge(0); ghost.classList.add('to-remove'); freeGhost(x, y, '놓으면 AI에게 물어보기'); return; }
       const zone = inRect(dropZone(), x, y) ? 'trash' : inRect(tp, x, y) ? 'task' : null;
       dropZone().classList.toggle('over', zone === 'trash');
@@ -2318,7 +2356,7 @@
       if (ghost) ghost.remove();
       hints.forEach((h) => h.remove());
       $$('.cal-cell.drop').forEach((c) => c.classList.remove('drop'));
-      const aiD = $('#ai-drawer'); if (aiD) aiD.classList.remove('drop-over');
+      $$('#ai-drawer, #btn-ai').forEach((x) => x.classList.remove('drop-over'));
       document.body.classList.remove('tl-moving');
       endItemDrag();
     };
@@ -2746,6 +2784,7 @@
 
   /* ───────── 모달 ───────── */
   function openModal(html, onMount, opts = {}) {
+    flushEdit();
     const root = $('#modal-root');
     root.innerHTML = `<div class="overlay"><div class="modal" role="dialog" aria-modal="true">${html}</div></div>`;
     root.hidden = false;
@@ -2757,6 +2796,7 @@
     if (first) { first.focus(); first.select && first.select(); }
   }
   function closeModal() {
+    flushEdit();
     const root = $('#modal-root');
     root.hidden = true;
     root.innerHTML = '';
@@ -3358,7 +3398,7 @@
       ['cal', '#228be6', '일정을 달력 날짜에 놓기', '그 날 같은 시간으로 옮기기'],
       ['check', '#37b24d', '할 일을 시간표·달력에 놓기', '일정으로 만들기 · 날짜 정하기'],
       ['repeat', '#12b886', '일정을 할 일 목록에 놓기', '할 일로 변경'],
-      ['ai', '#7950f2', '일정·할 일을 AI 도우미 창에 놓기', 'AI에게 그것에 대해 물어보기'],
+      ['ai', '#7950f2', '일정·할 일을 AI 도우미 버튼이나 창에 놓기', 'AI에게 그것에 대해 물어보기'],
       ['trash', '#fa5252', '화면 아래 🗑 칸에 놓기', '지우기 (휴지통에서 되살리기)'],
       ['split', '#e69500', '칸 사이 경계를 옆으로 끌기', '칸 너비 변경 (두 번 누르면 같은 너비)'],
     ];

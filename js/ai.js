@@ -168,6 +168,23 @@
     return out.join('');
   }
 
+  /** 달력·할 일 목록에서 끌어 온 것 받기 (AI 창, 위쪽 "AI 도우미" 버튼) */
+  function acceptDrops(d) {
+    const takes = (e) => e.dataTransfer && (e.dataTransfer.types.includes('text/event') || e.dataTransfer.types.includes('text/task'));
+    d.addEventListener('dragover', (e) => { if (takes(e)) { e.preventDefault(); d.classList.add('drop-over'); } });
+    d.addEventListener('dragleave', (e) => { if (!d.contains(e.relatedTarget)) d.classList.remove('drop-over'); });
+    d.addEventListener('drop', (e) => {
+      if (!takes(e)) return;
+      e.preventDefault(); e.stopPropagation();
+      d.classList.remove('drop-over');
+      const raw = e.dataTransfer.getData('text/event');
+      const tid = e.dataTransfer.getData('text/task');
+      B.endDrag();
+      if (raw) { try { const x = JSON.parse(raw); attach('event', x.id, x.occ || x.from); } catch (err) { /* 무시 */ } }
+      else if (tid) attach('task', tid);
+    });
+  }
+
   function ensureDrawer() {
     let d = $('#ai-drawer');
     if (d) return d;
@@ -205,20 +222,7 @@
     // 끈 메모·장소는 이미 붙인 꼬리표에서도 빠지게 다시 읽음
     sbox.addEventListener('change', () => { attached = attached.map((a) => B.describeItem(a.kind, a.id, a.date)).filter(Boolean); drawAttach(); showScope(true); });
     $('[data-act="new"]', d).onclick = () => { if (!convo.busy) { convo.messages = []; convo.pending = null; attached = []; drawAttach(); renderEmpty(); } };
-    // 달력·할 일 목록에서 끌어 온 것 받기
-    const takes = (e) => e.dataTransfer && (e.dataTransfer.types.includes('text/event') || e.dataTransfer.types.includes('text/task'));
-    d.addEventListener('dragover', (e) => { if (takes(e)) { e.preventDefault(); d.classList.add('drop-over'); } });
-    d.addEventListener('dragleave', (e) => { if (!d.contains(e.relatedTarget)) d.classList.remove('drop-over'); });
-    d.addEventListener('drop', (e) => {
-      if (!takes(e)) return;
-      e.preventDefault(); e.stopPropagation();
-      d.classList.remove('drop-over');
-      const raw = e.dataTransfer.getData('text/event');
-      const tid = e.dataTransfer.getData('text/task');
-      B.endDrag();
-      if (raw) { try { const x = JSON.parse(raw); attach('event', x.id, x.occ || x.from); } catch (err) { /* 무시 */ } }
-      else if (tid) attach('task', tid);
-    });
+    acceptDrops(d);
     $('[data-act="send"]', d).onclick = () => submit();
     const ta = $('.ai-input textarea', d);
     ta.oninput = () => { if (!sbox.hidden) sbox.refresh(); };
@@ -682,5 +686,6 @@
     open(BRIEF_PROMPT, true);
   }
 
+  if ($('#btn-ai')) acceptDrops($('#btn-ai')); // 창이 할 일 칸을 가려도, 닫고 버튼에 놓으면 됨
   window.ScheduleAI = { open, close, toggle, settingsUI, maybeBrief, attach, getMode, setMode };
 })();

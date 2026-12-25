@@ -386,12 +386,25 @@
     }).join('')}</div><div class="rt-hours"><span>6시</span><span>12시</span><span>18시</span><span>24시</span></div>
       <p class="rt-list">${items.slice().sort((a, b) => toMin(a.start) - toMin(b.start)).map((i) => `<span><i style="--c:${i.color || COLORS[0]}"></i>${esc(i.start)} ${esc(i.title)}</span>`).join('')}</p>`;
   }
+  // 루틴을 고치다 "저장"을 안 누르고 창을 닫거나 다른 곳으로 가면, 고친 것을 저장하고 나감 ("취소"만 버림)
+  let leaveEdit = null;
+  function flushEdit() { const f = leaveEdit; leaveEdit = null; if (f) f(); }
   function openRoutinesSheet(date = ui.date) {
     let mode = null;
+    let readDraft = () => {}; // 화면의 칸을 임시본으로
+    const startEdit = (id) => {
+      const t = state.templates.find((x) => x.id === id);
+      if (!t) { mode = null; toast('다른 기기에서 지운 루틴이에요'); return; }
+      const base = JSON.parse(JSON.stringify({ name: t.name, items: t.items }));
+      mode = { kind: 'edit', id, base, name: base.name, items: base.items.slice(), from: base.items.map((_, i) => i) };
+    };
     const timedOn = (d) => eventsOn(d).filter((e) => e.start && !isMulti(e));
     const overlapsOf = (t) => t.items.map((it) => timedOn(date).filter((e) => toMin(e.start) < toMin(it.end || it.start) && toMin(it.start) < toMin(e.end || e.start)));
     const draw = (m) => {
-      const tpls = state.templates || [];
+      // 고치는 사이 다른 기기에서 지운 루틴도, 고치던 것이 안 사라지게 계속 보임
+      const tpls = (state.templates || []).slice();
+      if (mode && mode.kind === 'edit' && !tpls.some((t) => t.id === mode.id)) tpls.push({ id: mode.id, name: mode.base.name, items: mode.base.items });
+      leaveEdit = null; readDraft = () => {};
       m.innerHTML = `<div class="grip"></div>${kindSeg('routine')}
         <p class="muted">자주 반복하는 하루를 저장해 두고 한 번에 넣어요. 넣을 날: <b>${esc(formatDateKo(date))}</b></p>
         ${tpls.map((t) => {
@@ -403,24 +416,24 @@
               ${n ? `<label class="row"><input type="checkbox" name="skip" checked> 겹치는 ${n}개는 빼고 넣기</label>` : ''}
               <div class="btns"><button class="btn" data-act="cancel">취소</button><button class="btn primary" data-act="do-apply">넣기</button></div></div>`;
           } else if (mode && mode.id === t.id && mode.kind === 'edit') {
-            extra = `<div class="rt-pop"><label>루틴 이름 <input type="text" name="rname" value="${esc(t.name)}"></label>
-              ${t.items.map((it, i) => `<div class="rt-item" data-i="${i}"><input type="time" name="s" value="${esc(it.start)}"><input type="time" name="e" value="${esc(it.end)}"><input type="text" name="t" value="${esc(it.title)}"><button class="ox" data-act="rm" aria-label="빼기">×</button></div>`).join('')}
+            extra = `<div class="rt-pop"><label>루틴 이름 <input type="text" name="rname" value="${esc(mode.name)}"></label>
+              ${mode.items.map((it, i) => `<div class="rt-item" data-i="${i}"><input type="time" name="s" value="${esc(it.start)}"><input type="time" name="e" value="${esc(it.end)}"><input type="text" name="t" value="${esc(it.title)}"><button class="ox" data-act="rm" aria-label="빼기">×</button></div>`).join('')}
               <button class="btn ghost" data-act="add-item">＋ 일정 하나 더</button>
               <div class="btns"><button class="btn" data-act="cancel">취소</button><button class="btn primary" data-act="save-edit">저장</button></div></div>`;
           }
           return `<div class="rt-card" data-id="${t.id}"><div class="rt-head"><b>${esc(t.name)}</b><small>${t.items.length}개</small></div>
-            ${routineBar(t.items)}
+            ${routineBar(mode && mode.id === t.id && mode.kind === 'edit' ? mode.items : t.items)}
             ${extra || `<div class="btns"><button class="btn primary" data-act="apply">넣기…</button><button class="btn" data-act="edit">수정</button><button class="btn danger" data-act="del">삭제</button></div>`}</div>`;
         }).join('') || '<p class="muted">아직 루틴이 없어요. 시간표에 하루를 만들어 두고 저장하면 돼요.</p>'}
         <div class="btns"><button class="btn" data-act="save-day">＋ ${esc(shortDate(date))} 시간표를 루틴으로</button><button class="btn" data-act="blank">＋ 빈 루틴</button></div>`;
       bindKind(m, () => date, () => '');
       for (const card of $$('.rt-card', m)) {
         const id = card.dataset.id;
-        const t = state.templates.find((x) => x.id === id);
+        const t = tpls.find((x) => x.id === id);
         const a = (k, fn) => { const el = $(`[data-act="${k}"]`, card); if (el) el.onclick = fn; };
-        a('apply', () => { mode = { kind: 'apply', id }; draw(m); });
-        a('edit', () => { mode = { kind: 'edit', id }; draw(m); });
-        a('del', () => { mutate(`"${t.name}" 루틴을 지웠어요`, (s) => { s.templates = s.templates.filter((x) => x.id !== id); }); draw(m); });
+        a('apply', () => { flushEdit(); mode = { kind: 'apply', id }; draw(m); });
+        a('edit', () => { flushEdit(); startEdit(id); draw(m); });
+        a('del', () => { readDraft(); mutate(`"${t.name}" 루틴을 지웠어요`, (s) => { s.templates = s.templates.filter((x) => x.id !== id); }); draw(m); });
         a('cancel', () => { mode = null; draw(m); });
         a('do-apply', () => {
           const sk = $('[name="skip"]', card);
@@ -434,45 +447,65 @@
           closeSheet();
           setDate(date); ui.tab = 'day'; localStorage.setItem(TAB_KEY, 'day'); render();
         });
-        const readItems = () => $$('.rt-item', card).map((row) => {
-          const i = +row.dataset.i;
-          const base = t.items[i] || { color: COLORS[(i + 1) % COLORS.length], location: '', memo: '', props: {} };
-          const s0 = $('[name="s"]', row).value || '09:00';
-          let e0 = $('[name="e"]', row).value || '';
-          if (!e0 || toMin(e0) <= toMin(s0)) e0 = toHM(Math.min(toMin(s0) + 60, 24 * 60 - 1));
-          return Object.assign({}, base, { start: s0, end: e0, title: $('[name="t"]', row).value.trim() || '일정' });
-        });
+        // 고치는 중인 것은 mode 안에만 있고, 저장하거나 창을 떠날 때 내가 바꾼 것만 합침
+        const d = mode && mode.id === id && mode.kind === 'edit' ? mode : null;
+        if (d) {
+          const boxes = $$('.rt-pop input', card);
+          for (const x of boxes) x.shown = x.value; // 손댄 칸만 읽으려고 처음 모습을 적어 둠
+          const touched = (x) => x.value !== x.shown;
+          readDraft = () => {
+            const nm = $('[name="rname"]', card);
+            if (touched(nm)) d.name = nm.value.trim() || d.base.name;
+            $$('.rt-item', card).forEach((row, i) => {
+              const s = $('[name="s"]', row), e = $('[name="e"]', row), tt = $('[name="t"]', row), ch = {};
+              if (touched(s) || touched(e)) {
+                ch.start = s.value || '09:00';
+                ch.end = e.value && toMin(e.value) > toMin(ch.start) ? e.value : toHM(Math.min(toMin(ch.start) + 60, 24 * 60 - 1));
+              }
+              if (touched(tt)) ch.title = tt.value.trim() || '일정';
+              if (Object.keys(ch).length) d.items[i] = Object.assign({}, d.items[i], ch);
+            });
+            for (const x of boxes) x.shown = x.value;
+          };
+        }
+        const keepEdit = () => {
+          readDraft();
+          mutate(`"${d.name}" 루틴을 고쳤어요`, (s) => {
+            const x = s.templates.find((y) => y.id === id);
+            const r = x && S.mergeRoutine ? S.mergeRoutine(d.base, d, x) : { name: d.name, items: d.items };
+            r.items = r.items.slice().sort((p, q) => toMin(p.start) - toMin(q.start));
+            if (x) Object.assign(x, r); else s.templates.push(Object.assign({ id }, r)); // 그사이 다른 기기에서 지웠으면 다시 넣음
+          });
+        };
+        if (d) leaveEdit = () => { readDraft(); if (d.name !== d.base.name || JSON.stringify(d.items) !== JSON.stringify(d.base.items)) keepEdit(); };
         a('add-item', () => {
-          const items = readItems();
-          const last = items[items.length - 1];
-          const st0 = last ? Math.min(toMin(last.end), 23 * 60) : 9 * 60;
-          mutate(null, (s) => { s.templates.find((y) => y.id === id).items = items.concat([{ title: '새 일정', start: toHM(st0), end: toHM(Math.min(st0 + 60, 24 * 60 - 1)), color: COLORS[items.length % COLORS.length], location: '', memo: '', props: {} }]); });
+          readDraft();
+          const last = d.items[d.items.length - 1];
+          const st0 = last ? Math.min(toMin(last.end || last.start), 23 * 60) : 9 * 60;
+          d.items.push({ title: '새 일정', start: toHM(st0), end: toHM(Math.min(st0 + 60, 24 * 60 - 1)), color: COLORS[d.items.length % COLORS.length], location: '', memo: '', props: {} });
+          d.from.push(-1);
           draw(m);
         });
         for (const rm of $$('[data-act="rm"]', card)) rm.onclick = () => {
           const i = +rm.closest('.rt-item').dataset.i;
-          const items = readItems().filter((_, j) => j !== i);
-          mutate(null, (s) => { s.templates.find((y) => y.id === id).items = items; });
+          readDraft();
+          d.items.splice(i, 1); d.from.splice(i, 1);
           draw(m);
         };
-        a('save-edit', () => {
-          const items = readItems().sort((x, y) => toMin(x.start) - toMin(y.start));
-          const nm = $('[name="rname"]', card).value.trim() || t.name;
-          mutate(`"${nm}" 루틴을 고쳤어요`, (s) => { const x = s.templates.find((y) => y.id === id); x.items = items; x.name = nm; });
-          mode = null; draw(m);
-        });
+        a('save-edit', () => { keepEdit(); mode = null; draw(m); });
       }
       $('[data-act="save-day"]', m).onclick = () => {
         const items = timedOn(date).map((e) => ({ title: e.title, start: e.start, end: e.end, location: e.location || '', color: e.color, memo: e.memo || '', props: JSON.parse(JSON.stringify(e.props || {})) }));
         if (!items.length) { toast('이 날에는 시간이 정해진 일정이 없어요'); return; }
         const id = uid();
         mutate(`루틴으로 저장했어요 (${items.length}개)`, (s) => { s.templates = [...(s.templates || []), { id, name: `${shortDate(date)} 루틴`, items }]; });
-        mode = { kind: 'edit', id }; draw(m);
+        flushEdit(); startEdit(id); draw(m);
       };
       $('[data-act="blank"]', m).onclick = () => {
+        flushEdit();
         const id = uid();
         mutate('새 루틴을 만들었어요', (s) => { s.templates = [...(s.templates || []), { id, name: '새 루틴', items: [{ title: '아침 운동', start: '07:00', end: '08:00', color: COLORS[1], location: '', memo: '', props: {} }] }]; });
-        mode = { kind: 'edit', id }; draw(m);
+        startEdit(id); draw(m);
       };
     };
     openSheet('', (m) => draw(m));
@@ -1339,7 +1372,6 @@
         </div>
         <div class="ag-actions">
           <button class="ag-btn" data-open-day><span aria-hidden="true">🕘</span> 시간표로 보기</button>
-          <button class="ag-btn primary" data-add-day>+ 이 날에 추가</button>
         </div>
         ${rows || '<button class="ag-empty" data-add-day>이 날은 비어 있어요. 눌러서 일정을 넣어 보세요</button>'}
       </section>`;
@@ -2174,6 +2206,7 @@ ${KIT().FORMAT(state)}
   const sheet = $('#m-sheet');
   let sheetOpen = false;
   function openSheet(html, init) {
+    flushEdit();
     sheet.innerHTML = `<div class="grip"></div>${html}`;
     wrap.hidden = false;
     $("#m-toast").hidden = true; // 아래 알림이 창을 가리지 않게
@@ -2185,6 +2218,7 @@ ${KIT().FORMAT(state)}
   }
   function closeSheet() {
     if (!sheetOpen) return;
+    flushEdit();
     sheetOpen = false;
     wrap.classList.remove('show');
     setTimeout(() => { if (!sheetOpen) { wrap.hidden = true; sheet.innerHTML = ''; } }, 180);
@@ -2204,18 +2238,21 @@ ${KIT().FORMAT(state)}
     });
   }
 
-  const REPEATS = [['none', '반복 안 함'], ['daily', '매일'], ['weekly', '매주'], ['monthly', '매월'], ['yearly', '매년'], ['lunar', '매년 (음력)']];
+  const REPEATS = [['none', '반복 안 함'], ['daily', '매일'], ['weekdays', '평일 (월~금)'], ['weekly', '매주'], ['biweekly', '격주'], ['monthly', '매월'], ['yearly', '매년'], ['lunar', '매년 (음력)']];
   function repeatFrom(key, date, cur) {
     if (key === 'keep') return cur;
     if (key === 'none') return null;
     const until = cur && cur.until ? { until: cur.until } : {};
-    if (key === 'weekly') return Object.assign({ freq: 'weekly', interval: 1, days: [parseYmd(date).getDay()] }, until);
+    if (key === 'weekdays') return Object.assign({ freq: 'weekly', interval: 1, days: [1, 2, 3, 4, 5] }, until);
+    if (key === 'biweekly' && repeatKeyOf(cur) === 'biweekly') return cur; // 그대로 뒀으면 요일도 그대로
+    if (key === 'weekly' || key === 'biweekly') return Object.assign({ freq: 'weekly', interval: key === 'biweekly' ? 2 : 1, days: [parseYmd(date).getDay()] }, until);
     return Object.assign({ freq: key, interval: 1 }, until);
   }
   function repeatKeyOf(r) {
     if (!r) return 'none';
+    if (r.freq === 'weekly' && r.interval === 2 && r.days && r.days.length === 1) return 'biweekly';
     if (r.interval && r.interval !== 1) return 'keep';
-    if (r.freq === 'weekly') return r.days && r.days.length === 1 ? 'weekly' : 'keep';
+    if (r.freq === 'weekly') return !r.days ? 'keep' : r.days.length === 1 ? 'weekly' : r.days.join(',') === '1,2,3,4,5' ? 'weekdays' : 'keep';
     if (r.freq === 'monthly') return r.week ? 'keep' : 'monthly';
     return ['daily', 'yearly', 'lunar'].includes(r.freq) ? r.freq : 'keep';
   }

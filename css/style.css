@@ -1004,6 +1004,9 @@ details.adv summary { cursor: pointer; color: var(--muted); }
 .ai-dropzone { display: none; margin: 0 12px 8px; padding: 14px; border: 2px dashed #b197fc; border-radius: 12px; background: #f8f5ff; text-align: center; font-size: 13px; color: #5f3dc4; flex-direction: column; gap: 2px; }
 body.drag-event .ai-dropzone, body.drag-task .ai-dropzone, .ai-drawer.drop-over .ai-dropzone { display: flex; }
 .ai-drawer.drop-over .ai-dropzone { background: #e5dbff; border-style: solid; }
+body.drag-event .ai-btn, body.drag-task .ai-btn { border-style: dashed; border-color: #9775fa; }
+.ai-btn.drop-over { background: #e5dbff; }
+[data-theme="dark"] .ai-btn.drop-over { background: #4b3b84; }
 .ai-attach { padding: 0 12px 6px; }
 .ai-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
 .ai-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 3px 4px 3px 9px; border-radius: 999px; background: #f3f0ff; color: #5f3dc4; border: 1px solid #e5dbff; max-width: 100%; }
