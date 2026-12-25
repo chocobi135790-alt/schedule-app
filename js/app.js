@@ -190,7 +190,7 @@
     const now = Date.now();
     // 지운 일정·할 일은 휴지통으로
     const removed = opts.noTrash ? [] : S.removedItems(before, state);
-    if (removed.length) state.trash = [...removed.map((r) => Object.assign(r, { at: now })), ...state.trash].slice(0, 300);
+    if (removed.length) state.trash = (S.trimTrash || ((l) => l.slice(0, 300)))([...removed.map((r) => Object.assign(r, { at: now })), ...state.trash]);
     S.stamp(before, state, now);
     if (undoLog) undoLog.add(before, state);
     const saved = save();
@@ -3171,8 +3171,11 @@
   /* 휴지통 */
   const trashName = (t) => (t.kind === 'record' && RD ? RD.titleOf(t.item, RD.typeOf(state, t.item.type)) : t.item.title);
   function openTrash() {
+    // 창을 열어 둔 사이 동기화로 목록이 바뀔 수 있어, 몇 번째인지가 아니라 어느 것인지로 찾음
+    const sameT = (a) => (b) => a.kind === b.kind && a.at === b.at && a.item.id === b.item.id;
     const draw = (m) => {
-      const list = state.trash;
+      const list = state.trash.slice();
+      const still = (t) => { if (state.trash.some(sameT(t))) return true; toast('다른 기기에서 이미 바뀌었어요'); draw(m); return false; };
       m.innerHTML = `
         <h3>휴지통</h3>
         <p class="muted-s" style="margin-top:-6px">지운 것은 30일 동안 여기에 남습니다.</p>
@@ -3194,20 +3197,20 @@
           <span class="spacer"></span><button class="btn primary" data-act="close">닫기</button>
         </div>`;
       for (const row of $$('.trash-row', m)) {
-        const i = +row.dataset.i;
+        const t = list[+row.dataset.i];
         $('[data-act="restore"]', row).onclick = () => {
-          const t = state.trash[i];
+          if (!still(t)) return;
           mutate(`"${trashName(t)}"을(를) 복구했습니다`, (s) => {
-            s.trash.splice(i, 1);
+            s.trash = s.trash.filter((x) => !sameT(t)(x));
             const key = (S.TRASH_KEYS || {})[t.kind] || (t.kind === 'event' ? 'events' : 'tasks');
             if (!s[key].some((y) => y.id === t.item.id)) s[key].push(t.item);
           });
           draw(m);
         };
-        $('[data-act="purge"]', row).onclick = () => { mutate(null, (s) => { s.trash.splice(i, 1); }); draw(m); };
+        $('[data-act="purge"]', row).onclick = () => { if (!still(t)) return; mutate(null, (s) => { s.trash = s.trash.filter((x) => !sameT(t)(x)); }); draw(m); };
       }
       const empty = $('[data-act="empty"]', m);
-      if (empty) empty.onclick = () => { mutate('휴지통을 비웠습니다', (s) => { s.trash = []; }); draw(m); };
+      if (empty) empty.onclick = () => { mutate('휴지통을 비웠습니다', (s) => { s.trash = s.trash.filter((x) => !list.some(sameT(x))); }); draw(m); }; // 보이던 것만 비움
       $('[data-act="close"]', m).onclick = closeModal;
     };
     openModal('', draw);
@@ -3962,7 +3965,7 @@ ${KIT().FORMAT(state)}
           // 기록이 생기기 전의 백업 파일이면 지금 기록을 그대로 둠
           if (RD) for (const k of ['records', 'recordTypes']) if (!replace || Array.isArray(data[k])) s[k] = next[k];
           if (RD && replace && !Array.isArray(data.records)) s.notes = [...lines, ...s.notes.filter((n) => !lines.some((x) => x.date === n.date))];
-          if (!replace) s.trash = next.trash;
+          if (!replace) { s.trash = next.trash; s.trashGone = next.trashGone; }
         });
       };
       $('[data-act="cancel"]', m).onclick = closeModal;

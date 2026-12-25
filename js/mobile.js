@@ -92,7 +92,7 @@
     fn(state);
     const now = Date.now();
     const removed = opts.noTrash ? [] : S.removedItems(before, state);
-    if (removed.length) state.trash = [...removed.map((r) => Object.assign(r, { at: now })), ...state.trash].slice(0, 300);
+    if (removed.length) state.trash = (S.trimTrash || ((l) => l.slice(0, 300)))([...removed.map((r) => Object.assign(r, { at: now })), ...state.trash]);
     S.stamp(before, state, now);
     if (undoLog) undoLog.add(before, state);
     const saved = save();
@@ -1944,9 +1944,10 @@
       const picked = () => $$('input[data-i]:checked', m).map((x) => list[+x.dataset.i]);
       for (const c of $$('input[data-i]', m)) c.onchange = () => { const n = picked().length; btn.disabled = !n; btn.textContent = n ? `${n}개 되살리기` : '되살리기'; };
       if (btn) btn.onclick = () => {
-        const items = picked();
-        if (!items.length) return;
+        // 창을 열어 둔 사이 다른 기기에서 완전 삭제하거나 되살린 것은 뺌
+        const items = picked().filter((t) => state.trash.some((x) => x.item && x.item.id === t.item.id && x.at === t.at));
         closeSheet();
+        if (!items.length) { toast('다른 기기에서 이미 바뀌었어요'); return; }
         mutate(`${items.length === 1 ? `"${nameOf(items[0])}"을(를)` : `${items.length}개를`} 되살렸습니다`, (s) => {
           for (const t of items) {
             s.trash = s.trash.filter((x) => !(x.item && x.item.id === t.item.id && x.at === t.at));

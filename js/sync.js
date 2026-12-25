@@ -19,15 +19,49 @@
   const TRASH_KEYS = { event: 'events', task: 'tasks', record: 'records' }; // 휴지통에 들어가는 종류 → 데이터 이름
   const META_KEYS = ['props', 'templates', 'settings'];
   const TOMB_DAYS = 120;
-  const TRASH_MAX = 300;
+  // 휴지통: 30일 동안 둠. 300개까지는 꼭 두고, 그보다 많으면 크기를 보며 3000개까지 (저장 공간을 너무 쓰지 않게)
+  const TRASH_DAYS = 30, TRASH_MAX = 300, TRASH_MORE = 3000, TRASH_CHARS = 5e5;
+  const DAY = 86400000;
 
   const withoutU = (x) => JSON.stringify(Object.assign({}, x, { u: 0 }));
   const metaOf = (s) => JSON.stringify(META_KEYS.map((k) => s[k]));
+  const trashKey = (t) => `${t.kind}|${t.item && t.item.id}|${t.at}`;
+  // 칸이 적힌 순서와 상관없이 내용이 같으면 같은 글자가 됨 (두 기기의 데이터를 비교할 때)
+  const sorted = (x) => (Array.isArray(x) ? x.map(sorted) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, sorted(x[k])])) : x);
+  const canon = (x) => JSON.stringify(sorted(x)) || '';
+  /** 휴지통이 너무 커지면 오래된 것부터 뺌 (앞쪽이 최근 것) */
+  function trimTrash(list) {
+    let n = 0, chars = 0;
+    for (const t of list) {
+      if (n >= TRASH_MAX && (n >= TRASH_MORE || (chars += JSON.stringify(t).length) > TRASH_CHARS)) break;
+      n++;
+    }
+    return n === list.length ? list : list.slice(0, n);
+  }
+  // trashGone: 휴지통에서 뺀 것 { 휴지통 열쇠: 뺀 시각 }. 다른 기기에 남은 것이 동기화로 다시 들어오지 않게
+  const goneOf = (s) => (s.trashGone && typeof s.trashGone === 'object' && !Array.isArray(s.trashGone) ? s.trashGone : {});
+  // 휴지통에 어차피 없을 만큼 오래된 표시는 지움
+  const oldGone = (k, now) => +k.slice(k.lastIndexOf('|') + 1) < now - (TRASH_DAYS + 1) * DAY;
+  /** 휴지통에서 빠진 것을 적고, 되돌리기로 다시 들어온 것은 back 시각을 붙여 표시보다 나중으로 (s를 직접 고침) */
+  function noteTrash(prev, s, now) {
+    const gone = {};
+    for (const [k, t] of Object.entries(goneOf(s))) if (!oldGone(k, now)) gone[k] = t;
+    const cur = new Set((s.trash || []).map(trashKey));
+    for (const t of prev || []) if (!cur.has(trashKey(t))) gone[trashKey(t)] = Math.max(now, t.back || 0); // 두 기기의 시계가 어긋나도 뺀 것이 이김
+    s.trash = (s.trash || []).map((t) => {
+      const k = trashKey(t);
+      if (!gone[k]) return t;
+      const back = Math.max(now, gone[k] + 1);
+      delete gone[k];
+      return Object.assign({}, t, { back });
+    });
+    if (Object.keys(gone).length || s.trashGone) s.trashGone = gone;
+  }
 
   /* ───────── 읽은 데이터 거르기 ───────── */
   // 사람이 쓴 글: 화면에 낼 때 esc()로 바꾸므로 그대로 둠. 새로 글 칸을 만들면 여기에 넣어야 따옴표 같은 글자가 안 빠짐
   const TEXT_KEYS = new Set(['title', 'memo', 'location', 'name', 'label', 'text', 'body', 'unit', 'urls', 'icsUid', 'savedAt']);
-  const NUM_KEYS = new Set(['u', 'at', 'metaU', 'width', 'days', 'interval', 'weekStart', 'dayStartHour', 'dayEnd', 'wrapHour', 'focusMins', 'newDur', 'notify', 'notifyExtra']);
+  const NUM_KEYS = new Set(['u', 'at', 'back', 'metaU', 'width', 'days', 'interval', 'weekStart', 'dayStartHour', 'dayEnd', 'wrapHour', 'focusMins', 'newDur', 'notify', 'notifyExtra']);
   const ONE_KEYS = new Set(['id', 'start', 'end', 'date', 'endDate', 'until']); // 목록이나 묶음이 오면 안 되는 칸
   const LIST_KEYS = new Set([...ITEM_KEYS, 'templates', 'trash']);
   const strip = (x) => x.replace(/[<>"'&`]/g, '');
@@ -85,6 +119,7 @@
       for (const id of prev.keys()) if (!cur.has(id)) after.tomb[id] = now;
     }
     if (!before || metaOf(before) !== metaOf(after)) after.metaU = now;
+    noteTrash(before && before.trash, after, now);
     return after;
   }
 
@@ -113,24 +148,44 @@
       for (const x of arr(a[key])) map.set(x.id, x);
       for (const x of arr(b[key])) {
         const cur = map.get(x.id);
-        if (!cur || (x.u || 0) > (cur.u || 0)) map.set(x.id, x);
+        if (!cur || (x.u || 0) > (cur.u || 0)) { map.set(x.id, x); continue; }
+        if ((x.u || 0) < (cur.u || 0)) continue;
+        // 고친 시각이 같은데 내용이 다르면 어느 기기에서나 같은 쪽을 고르고, 시각을 1 올려 진 쪽의 되돌리기가 덮어쓰지 않게 함
+        const p = canon(x), q = canon(cur);
+        if (p !== q) map.set(x.id, Object.assign({}, p > q ? x : cur, { u: (x.u || 0) + 1 }));
       }
       out[key] = Array.from(map.values()).filter((x) => !(tomb[x.id] && tomb[x.id] >= (x.u || 0)));
     }
     out.tomb = tomb;
 
-    if ((b.metaU || 0) > (a.metaU || 0)) {
-      for (const k of META_KEYS) if (b[k] !== undefined) out[k] = b[k];
-      out.metaU = b.metaU;
+    const newer = (b.metaU || 0) - (a.metaU || 0);
+    // 두 쪽에 다 있는 값이 서로 다른지 (설정은 한쪽에만 있는 칸은 빼고 봄)
+    const clash = (k, x, y) => x !== undefined && y !== undefined && (k === 'settings' ? Object.keys(x || {}).some((c) => y && y[c] !== undefined && canon(x[c]) !== canon(y[c])) : canon(x) !== canon(y));
+    // 같은 시각에 다르게 고쳤으면 시각을 1 올려, 진 쪽의 되돌리기가 다른 기기의 설정을 덮지 않게 함
+    if (newer === 0 && META_KEYS.some((k) => clash(k, a[k], b[k]))) out.metaU = (a.metaU || 0) + 1;
+    for (const k of META_KEYS) {
+      if (b[k] === undefined) continue;
+      if (newer > 0 || a[k] === undefined || (newer === 0 && canon(b[k]) > canon(a[k]))) out[k] = b[k];
+      // 한쪽에만 있는 설정 칸은 채워 둠 (앱 버전이 달라도 서로 지우지 않게)
+      if (newer === 0 && k === 'settings') out[k] = Object.assign({}, a[k], b[k], out[k]);
     }
+    if (newer > 0) out.metaU = b.metaU;
 
-    const seen = new Set();
-    out.trash = [...arr(a.trash), ...arr(b.trash)]
-      .filter((t) => { const k = `${t.item && t.item.id}|${t.at}`; if (seen.has(k)) return false; seen.add(k); return true; })
-      // 다시 살아난 항목은 휴지통에서 뺌
-      .filter((t) => !(out[TRASH_KEYS[t.kind]] || []).some((x) => t.item && x.id === t.item.id))
-      .sort((x, y) => y.at - x.at)
-      .slice(0, TRASH_MAX);
+    const gone = {};
+    for (const s of [a, b]) for (const [k, t] of Object.entries(goneOf(s))) if (!oldGone(k, now)) gone[k] = Math.max(gone[k] || 0, +t || 0);
+    const alive = {};
+    for (const [kind, key] of Object.entries(TRASH_KEYS)) alive[kind] = new Set(out[key].map((x) => x.id));
+    const bin = new Map();
+    for (const t of [...arr(a.trash), ...arr(b.trash)]) {
+      const k = trashKey(t), cur = bin.get(k), back = t.back || 0;
+      if (!t.item || !(t.at >= now - TRASH_DAYS * DAY)) continue; // 30일 지난 것
+      if (alive[t.kind] && alive[t.kind].has(t.item.id)) continue; // 다시 살아난 항목
+      if (gone[k] && gone[k] >= back) continue; // 어느 기기에서든 휴지통에서 뺀 것
+      if (!cur || back > (cur.back || 0) || (back === (cur.back || 0) && canon(t) > canon(cur))) bin.set(k, t);
+    }
+    for (const k of bin.keys()) delete gone[k];
+    out.trashGone = gone;
+    out.trash = trimTrash([...bin].sort(([k1, x], [k2, y]) => y.at - x.at || (k1 < k2 ? -1 : 1)).map(([, t]) => t));
     return out;
   }
 
@@ -139,15 +194,21 @@
     return {
       app: 'schedule', version: 1, savedAt: new Date().toISOString(),
       events: s.events, tasks: s.tasks, notes: s.notes || [], tomb: s.tomb || {}, metaU: s.metaU || 0,
-      props: s.props, templates: s.templates, settings: s.settings, trash: s.trash || [],
+      props: s.props, templates: s.templates, settings: s.settings, trash: s.trash || [], trashGone: goneOf(s),
       records: s.records || [], recordTypes: s.recordTypes || [],
     };
   }
 
-  /** 담긴 내용이 같은지 (저장 시각 제외) */
+  /** 담긴 내용이 같은지 (저장 시각 제외). 일정·할 일·기록·휴지통은 순서가 뜻이 없어 순서만 다르면 같은 것 */
   function sameData(a, b) {
-    const byId = (list) => (Array.isArray(list) ? list : []).slice().sort((x, y) => (x.id < y.id ? -1 : 1)); // 기록은 순서가 뜻이 없어 순서만 다르면 같은 것
-    const pick = (s) => { const p = payload(s); delete p.savedAt; p.records = byId(p.records); p.recordTypes = byId(p.recordTypes); return JSON.stringify(p); };
+    const by = (list, key) => (Array.isArray(list) ? list : []).slice().sort((x, y) => { const p = key(x), q = key(y); return p < q ? -1 : p > q ? 1 : 0; });
+    const pick = (s) => {
+      const p = payload(s);
+      delete p.savedAt;
+      for (const k of ITEM_KEYS) p[k] = by(p[k], (x) => x && x.id);
+      p.trash = by(p.trash, (t) => (t ? trashKey(t) : ''));
+      return canon(p);
+    };
     return pick(a) === pick(b);
   }
 
@@ -159,7 +220,6 @@
   const UNDO_CHARS = 1e6;
   const clone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
   const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
-  const trashKey = (t) => `${t.kind}|${t.item && t.item.id}|${t.at}`;
 
   /**
    * before → after 한 번의 변경을 되돌릴 기록 (stamp 뒤에 부름)
@@ -274,7 +334,9 @@
     const trash = (state.trash || []).filter((t) => !add.has(trashKey(t)) || stay.has(t.item.id));
     const have = new Set(trash.map(trashKey));
     for (const [i, t] of rec.cut || []) if (!alive.has(t.item && t.item.id) && !have.has(trashKey(t))) trash.splice(Math.min(i, trash.length), 0, t);
-    state.trash = trash.slice(0, TRASH_MAX);
+    const old = state.trash;
+    state.trash = trimTrash(trash);
+    noteTrash(old, state, n);
     return { done: ok.length > 0 || metaDone || !skipped, skipped };
   }
 
@@ -457,5 +519,5 @@
     };
   }
 
-  return { TRASH_KEYS, clean, stamp, removedItems, merge, payload, sameData, undoLog, GitHubStore, SyncError, toB64, fromB64 };
+  return { TRASH_KEYS, clean, stamp, removedItems, trimTrash, merge, payload, sameData, undoLog, GitHubStore, SyncError, toB64, fromB64 };
 });
