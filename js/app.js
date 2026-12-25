@@ -3344,26 +3344,26 @@
   /* ───────── 도움말: 끌기 · 단축키 (쓰는 법은 입력칸 미리보기가 그 자리에서 보여 줌) ───────── */
   function openHelp(tab = 'drag') {
     const DRAG = [
-      ['↕️', '일정을 위아래로 끌기', '시간 옮기기 (끝에 가면 저절로 스크롤)'],
-      ['↔️', '일정을 시간표 왼쪽·오른쪽 끝에 잠깐 두기', '지난·다음 기간으로 넘어가기'],
-      ['📏', '일정 아래 끝을 끌기', '길이 변경'],
-      ['🖱️', '빈 곳을 위아래로 끌기', '그 시간만큼 새 일정'],
-      ['📅', '일정을 달력 날짜에 놓기', '그 날 같은 시간으로 옮기기'],
-      ['✅', '할 일을 시간표·달력에 놓기', '일정으로 만들기 · 날짜 정하기'],
-      ['🔁', '일정을 할 일 목록에 놓기', '할 일로 변경'],
-      ['✨', '일정·할 일을 AI 도우미 창에 놓기', 'AI에게 그것에 대해 물어보기'],
-      ['🗑', '화면 아래 🗑 칸에 놓기', '지우기 (휴지통에서 되살리기)'],
-      ['↔', '칸 사이 경계를 옆으로 끌기', '칸 너비 변경 (두 번 누르면 같은 너비)'],
+      ['updown', '#4c6ef5', '일정을 위아래로 끌기', '시간 옮기기 (끝에 가면 저절로 스크롤)'],
+      ['swipe', '#228be6', '일정을 시간표 왼쪽·오른쪽 끝에 잠깐 두기', '지난·다음 기간으로 넘어가기'],
+      ['resize', '#12b886', '일정 아래 끝을 끌기', '길이 변경'],
+      ['newbox', '#4c6ef5', '빈 곳을 위아래로 끌기', '그 시간만큼 새 일정'],
+      ['cal', '#228be6', '일정을 달력 날짜에 놓기', '그 날 같은 시간으로 옮기기'],
+      ['check', '#37b24d', '할 일을 시간표·달력에 놓기', '일정으로 만들기 · 날짜 정하기'],
+      ['repeat', '#12b886', '일정을 할 일 목록에 놓기', '할 일로 변경'],
+      ['ai', '#7950f2', '일정·할 일을 AI 도우미 창에 놓기', 'AI에게 그것에 대해 물어보기'],
+      ['trash', '#fa5252', '화면 아래 🗑 칸에 놓기', '지우기 (휴지통에서 되살리기)'],
+      ['split', '#e69500', '칸 사이 경계를 옆으로 끌기', '칸 너비 변경 (두 번 누르면 같은 너비)'],
     ];
     const KEYS = [['/', '빠른 입력칸으로'], ['Ctrl K', '찾기·명령'], ['Ctrl Z', '방금 한 일 되돌리기'], ['← →', '전날 · 다음 날'], ['T', '오늘로'], ['A', 'AI 도우미 열기·닫기'], ['?', '이 도움말'], ['Esc', '창 닫기 · 끌기 취소']];
     openModal(`
       <h3>사용법</h3>
       <div class="hp-tabs" role="tablist">
-        <button data-tab="drag" role="tab">🖱️ 끌기</button>
-        <button data-tab="keys" role="tab">⌨️ 단축키</button>
+        <button data-tab="drag" role="tab">${icSvg('pointer', 'currentColor')}끌기</button>
+        <button data-tab="keys" role="tab">${icSvg('keyboard', 'currentColor')}단축키</button>
       </div>
       <div class="hp-body">
-        <section data-pane="drag">${DRAG.map(([i, a, b]) => `<div class="hp-drag"><span class="hp-ic">${i}</span><div><b>${a}</b><small>${b}</small></div></div>`).join('')}</section>
+        <section data-pane="drag">${DRAG.map(([i, c, a, b]) => `<div class="hp-drag"><span class="hp-ic">${icSvg(i, c)}</span><div><b>${a}</b><small>${b}</small></div></div>`).join('')}</section>
         <section data-pane="keys"><div class="hp-keys">${KEYS.map(([k, t]) => `<div><kbd>${k}</kbd><span>${t}</span></div>`).join('')}</div></section>
       </div>
       <div class="modal-actions"><span class="spacer"></span><button class="btn primary" data-act="close">닫기</button></div>`,

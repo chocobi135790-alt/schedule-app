@@ -479,13 +479,14 @@
 
   /* ───────── 사용법 (누르기·끌기 · AI) — 쓰는 법은 입력칸 미리보기가 보여 줌 ───────── */
   function openHelpSheet(tab = 'touch') {
-    const TOUCH = [['👆', '빈 시간 누르기', '그 시간에 새 일정'], ['✋', '일정 꾹 눌러 끌기', '다른 시간 · 위 주간 칸의 다른 날로'], ['⬆️', '끌어서 위 칸에 놓기', '시간만 빼기'],
-      ['✕', '끌어서 아래 ✕에 놓기', '지우기 (더보기에서 되살리기)'], ['✨', '끌어서 ✨ 칸에 놓기', 'AI에게 이 일정 물어보기'], ['↔️', '주간 칸을 옆으로 밀기', '지난주 · 다음 주'],
-      ['🏠', '아래 "오늘" 탭 한 번 더', '처음 화면으로 (오늘 · 지금 시각)']];
+    const ic = (name, color) => `<svg class="ic ic-p ic-duo" style="--p:${color}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+    const TOUCH = [['tap', '#4c6ef5', '빈 시간 누르기', '그 시간에 새 일정'], ['move', '#228be6', '일정 꾹 눌러 끌기', '다른 시간 · 위 주간 칸의 다른 날로'], ['totop', '#12b886', '끌어서 위 칸에 놓기', '시간만 빼기'],
+      ['x', '#fa5252', '끌어서 아래 ✕에 놓기', '지우기 (더보기에서 되살리기)'], ['ai', '#7950f2', '끌어서 ✨ 칸에 놓기', 'AI에게 이 일정 물어보기'], ['swipe', '#e69500', '주간 칸을 옆으로 밀기', '지난주 · 다음 주'],
+      ['home', '#37b24d', '아래 "오늘" 탭 한 번 더', '처음 화면으로 (오늘 · 지금 시각)']];
     const AI = [['＋ → ✨ AI에게', '부탁을 쓰면 고른 AI가 열려요 (무료)'], ['답 복사 → 붙여넣기', '"일정:" 줄을 찾아 골라 넣어요'], ['일정을 ✨에 놓기', '길·주차·준비물 같은 질문 버튼']];
     openSheet(`<h3 class="sh-title">사용법</h3>
-      <div class="seg hp-seg"><button data-tab="touch">👆 누르기·끌기</button><button data-tab="ai">✨ AI</button></div>
-      <section data-pane="touch">${TOUCH.map(([i, a, b]) => `<div class="hp-row"><i class="hp-ic">${i}</i><span><b>${a}</b><small>${b}</small></span></div>`).join('')}</section>
+      <div class="seg hp-seg"><button data-tab="touch">${ic('hand', 'currentColor')}누르기·끌기</button><button data-tab="ai">${ic('ai', 'currentColor')}AI</button></div>
+      <section data-pane="touch">${TOUCH.map(([i, c, a, b]) => `<div class="hp-row"><i class="hp-ic">${ic(i, c)}</i><span><b>${a}</b><small>${b}</small></span></div>`).join('')}</section>
       <section data-pane="ai">${AI.map(([a, b]) => `<div class="hp-row"><span><b>${a}</b><small>${b}</small></span></div>`).join('')}</section>
       <button class="btn wide" data-close>닫기</button>`, (m) => {
       const show = (k) => {

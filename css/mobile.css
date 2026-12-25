@@ -676,6 +676,8 @@ button.pill.on { background: var(--accent-fill, var(--accent)); color: #fff; }
 .hp-row b { font-size: 15px; }
 .hp-row small { font-size: 12px; color: var(--muted); }
 .hp-ic { font-style: normal; font-size: 22px; width: 30px; text-align: center; flex: none; }
+.hp-ic svg.ic { width: 24px; height: 24px; vertical-align: -4px; }
+.hp-seg svg.ic { width: 18px; height: 18px; vertical-align: -4px; margin-right: 5px; }
 [data-theme="dark"] .ai-chip, [data-theme="dark"] .ai-ex.att button { background: #2b2540; color: #d0bfff; border-color: #3b2f66; }
 [data-theme="dark"] .s-toggle span { background: #495057; }
 
